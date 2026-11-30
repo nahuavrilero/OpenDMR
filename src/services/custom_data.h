@@ -50,6 +50,7 @@
 #define CUSTOM_DATA_TYPE_NXDN_ID         0x44540006 // nxdn_id.c
 #define CUSTOM_DATA_TYPE_THEMES          0x44540007 // theme.c: the user's themes
 #define CUSTOM_DATA_TYPE_LANGUAGE        0x44540008 // language.c: the language code
+#define CUSTOM_DATA_TYPE_ANALOG_PANEL    0x44540009 // extra_options.c: analog channel panel visibility
 #define CUSTOM_DATA_TYPE_MENU_PLACES     0x4D454E55 // list.c ("MENU")
 
 uint32_t custom_data_find(uint32_t type, uint32_t *length);                  // the data address in the window; 0: none

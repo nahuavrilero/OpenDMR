@@ -103,6 +103,11 @@ and the link map. It stores builds and caches the pinned submodule sources under
 Set `OPENDMR_BUILD_DIR` to use another location. GitHub access is needed the first time an uninitialized submodule
 revision is requested.
 
+Use `./tools/build-cps.sh` to build the CPS for this fork. It applies the changes in `tools/cps/` to the
+[OpenDMR CPS v0.13.1](https://github.com/va3bpf/opendmr-cps/tree/v0.13.1) sources and writes
+`opendmr-cps-nahu.html` to the same build directory. It needs Bash, Git, tar and Python 3, plus access to
+GitHub the first time. Open the HTML file in Chrome or Edge and use **Radio settings → Analog panel**.
+
 ## Flashing (development)
 
 Replace `COM6` in the commands with your programming cable's port: plug the cable in and look under Device Manager →

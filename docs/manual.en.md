@@ -270,10 +270,12 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   is closed, the receiver is waiting for the channel's CTCSS/DCS, or receive audio is open. The clock row shows up
   to two completed receptions, newest first. Each entry shows time since it ended, how long audio was open, and
   peak RSSI in dBm (for example, `23s/4s/-93`). The history is kept in RAM and follows the channel and RX frequency.
-  Hide recent callers also hides this row.
 - If the channel has an APRS configuration, the APRS line shows the current status or the result of the last
   beacon attempt on that channel, along with the beaconing mode and, in Auto, the time until the next attempt.
   `Sent` means the radio transmitted the beacon. Only an external receiver can confirm reception.
+- In this fork's CPS, **Radio settings → Analog panel** sets the visibility of the RX diagnostics, recent
+  receptions and APRS status independently. Read the radio, edit the options, then write to the radio. If
+  recent receptions have never been set in the CPS, they follow the radio's Hide recent callers option.
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
   - the caller's callsign, large (its DMR ID when not known);

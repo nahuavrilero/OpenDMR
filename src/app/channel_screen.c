@@ -981,26 +981,31 @@ static void format_interval(char *out, size_t size, uint32_t seconds, bool show_
 
 static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *labels)
 {
-    radio_analog_rx_t rx;
+    uint8_t visible = extra_options_analog_panel();
     uint16_t number = radio_channel_number();
+    radio_analog_rx_t rx;
 
-    radio_get_analog_rx(number, radio_ch.rx_freq, &rx);
-    panel->rx_dbm = "-- dBm";
-    panel->rx_state_colour = THEME_COLOUR_TEXT_LABEL;
-    if (rx.available) {
-        snprintf(labels->dbm, sizeof(labels->dbm), "%d dBm", rx.dbm);
-        panel->rx_dbm = labels->dbm;
-        if (rx.audio) {
-            panel->rx_state = text(TEXT_RX_AUDIO_OPEN);
-            panel->rx_state_colour = THEME_COLOUR_RX;
-        } else if (rx.carrier) {
-            panel->rx_state = text((radio_ch.rx_tone & TONES_DCS) ? TEXT_RX_WAIT_DCS : TEXT_RX_WAIT_CTCSS);
-            panel->rx_state_colour = THEME_COLOUR_WARNING;
-        } else {
-            panel->rx_state = text(TEXT_RX_SQUELCH_CLOSED);
+    if (visible & (ANALOG_PANEL_DIAGNOSTICS | ANALOG_PANEL_HISTORY)) {
+        radio_get_analog_rx(number, radio_ch.rx_freq, &rx);
+    }
+    if (visible & ANALOG_PANEL_DIAGNOSTICS) {
+        panel->rx_dbm = "-- dBm";
+        panel->rx_state_colour = THEME_COLOUR_TEXT_LABEL;
+        if (rx.available) {
+            snprintf(labels->dbm, sizeof(labels->dbm), "%d dBm", rx.dbm);
+            panel->rx_dbm = labels->dbm;
+            if (rx.audio) {
+                panel->rx_state = text(TEXT_RX_AUDIO_OPEN);
+                panel->rx_state_colour = THEME_COLOUR_RX;
+            } else if (rx.carrier) {
+                panel->rx_state = text((radio_ch.rx_tone & TONES_DCS) ? TEXT_RX_WAIT_DCS : TEXT_RX_WAIT_CTCSS);
+                panel->rx_state_colour = THEME_COLOUR_WARNING;
+            } else {
+                panel->rx_state = text(TEXT_RX_SQUELCH_CLOSED);
+            }
         }
     }
-    if (!extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS)) {
+    if (visible & ANALOG_PANEL_HISTORY) {
         uint32_t now = systime_get_ms();
 
         panel->rx_history[0] = "--";
@@ -1016,7 +1021,7 @@ static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *label
             panel->rx_history[i] = labels->history[i];
         }
     }
-    if (radio_ch.aprs_config_index) {
+    if ((visible & ANALOG_PANEL_APRS) && radio_ch.aprs_config_index) {
         aprs_channel_status_t status;
 
         aprs_get_channel_status(number, &radio_ch, &status);
@@ -1033,7 +1038,11 @@ static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *label
             }
         }
     }
-    ui_timer_start(1000); // elapsed time of receptions and the next APRS beacon while the channel is idle
+    if (panel->rx_dbm || panel->rx_history[0] || panel->aprs_status) {
+        ui_timer_start(1000); // elapsed time of receptions and the next APRS beacon while the channel is idle
+    } else {
+        panel->removed |= CHANNEL_PANEL_RECENT_ROWS;
+    }
 }
 
 static void draw(void)

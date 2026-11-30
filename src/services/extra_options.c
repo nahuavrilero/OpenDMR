@@ -34,6 +34,7 @@
  */
 
 #include <string.h>
+#include "custom_data.h"
 #include "flash.h"
 #include "extra_options.h"
 #include "dmr_sms.h"
@@ -44,6 +45,12 @@
 typedef extra_options_block_t block_t;
 
 static block_t block;
+static struct {
+    uint8_t version;
+    uint8_t configured; // sections explicitly set in the CPS
+    uint8_t visible;
+    uint8_t reserved;
+} analog_panel; // "DT" 9, independent of OPT1
 
 static uint32_t gateway_decode(void)
 {
@@ -61,11 +68,25 @@ void extra_options_load(void)
         block.aprs_gateway[1] = (uint8_t)(APRS_DMR_GATEWAY_DEFAULT >> 8);
         block.aprs_gateway[2] = (uint8_t)APRS_DMR_GATEWAY_DEFAULT;
     }
+    if (!custom_data_read(CUSTOM_DATA_TYPE_ANALOG_PANEL, (uint8_t *)&analog_panel, sizeof(analog_panel)) ||
+        (analog_panel.version != 1)) {
+        analog_panel.configured = 0;
+    }
 }
 
 bool extra_option(uint32_t bit)
 {
     return (block.bits & bit) != 0;
+}
+
+uint8_t extra_options_analog_panel(void)
+{
+    uint8_t defaults = ANALOG_PANEL_DIAGNOSTICS | ANALOG_PANEL_APRS;
+
+    if (!extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS)) {
+        defaults |= ANALOG_PANEL_HISTORY;
+    }
+    return (defaults & ~analog_panel.configured) | (analog_panel.visible & analog_panel.configured);
 }
 
 void extra_option_set(uint32_t bit, bool on)

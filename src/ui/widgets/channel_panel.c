@@ -82,23 +82,26 @@ static void draw_status_row(int32_t y, const char *left, const char *right, them
     draw_text_fitted(WIDGET_MARGIN, y, left, &font_roboto17, width, THEME_COLOUR_TEXT);
 }
 
-static void draw_analog(int32_t y, const channel_panel_data_t *data)
+static void draw_analog(int32_t y, int32_t step, const channel_panel_data_t *data)
 {
-    draw_status_row(y, data->rx_dbm, data->rx_state, data->rx_state_colour);
+    if (data->rx_dbm) {
+        draw_status_row(y, data->rx_dbm, data->rx_state, data->rx_state_colour);
+        y += step;
+    }
     if (data->rx_history[0]) {
-        int32_t row_y = y + (data->aprs_status ? 18 : 22);
         int32_t x = WIDGET_MARGIN +
-                    icons_draw(WIDGET_MARGIN, row_y, ICONS_HISTORY, THEME_COLOUR_TEXT_LABEL) + 4;
+                    icons_draw(WIDGET_MARGIN, y, ICONS_HISTORY, THEME_COLOUR_TEXT_LABEL) + 4;
         int32_t middle = FB_WIDTH / 2 + 12;
 
-        draw_text_fitted(x, row_y + 1, data->rx_history[0], &font_roboto14, middle - x - 6, THEME_COLOUR_TEXT_SECOND);
+        draw_text_fitted(x, y + 1, data->rx_history[0], &font_roboto14, middle - x - 6, THEME_COLOUR_TEXT_SECOND);
         if (data->rx_history[1]) {
-            draw_text_fitted(middle, row_y + 1, data->rx_history[1], &font_roboto14,
+            draw_text_fitted(middle, y + 1, data->rx_history[1], &font_roboto14,
                              FB_WIDTH - WIDGET_MARGIN - middle, THEME_COLOUR_TEXT_SECOND);
         }
+        y += step;
     }
     if (data->aprs_status) {
-        draw_status_row(y + (data->rx_history[0] ? 36 : 22), data->aprs_status, data->aprs_mode, THEME_COLOUR_TEXT_LABEL);
+        draw_status_row(y, data->aprs_status, data->aprs_mode, THEME_COLOUR_TEXT_LABEL);
     }
 }
 
@@ -106,6 +109,7 @@ void channel_panel_draw(const channel_panel_data_t *data)
 {
     static const font_t *const name_fonts[] = {&font_roboto44_bold, &font_roboto32_bold};
     const int32_t x = WIDGET_MARGIN;
+    const int32_t analog_rows = (data->rx_dbm != NULL) + (data->rx_history[0] != NULL) + (data->aprs_status != NULL);
     layout_row_t rows[ROWS];
 
     for (int i = 0; i < ROWS; i++) {
@@ -116,13 +120,16 @@ void channel_panel_draw(const channel_panel_data_t *data)
         rows[i].height = row_heights[i];
         rows[i].removed = ((data->removed & removed_by[i]) != 0);
     }
-    if (data->rx_dbm) {
+    if (analog_rows > 0) {
         rows[ROW_RECENT].removed = false;
-        if (data->aprs_status && data->rx_history[0]) {
+        if (analog_rows == 3) {
             // Make room for the APRS line by tightening the spacing between the frequencies and the tone.
             rows[ROW_RX].height -= 5;
             rows[ROW_TX].height -= 7;
             rows[ROW_RECENT].height += 12;
+        } else if (analog_rows == 1) {
+            rows[ROW_RECENT].height -= RECENT_ROW_HEIGHT;
+            rows[ROW_NAME].height += RECENT_ROW_HEIGHT;
         }
     }
     int32_t name_height = layout_column(rows, ROWS, ROW_NAME, ZONE_Y);
@@ -180,8 +187,8 @@ void channel_panel_draw(const channel_panel_data_t *data)
         }
     }
 
-    if (data->rx_dbm) {
-        draw_analog(rows[ROW_RECENT].y, data);
+    if (analog_rows > 0) {
+        draw_analog(rows[ROW_RECENT].y, (analog_rows == 3) ? 18 : RECENT_ROW_HEIGHT, data);
         return;
     }
 

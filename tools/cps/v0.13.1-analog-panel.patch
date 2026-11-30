@@ -1,0 +1,371 @@
+diff --git c/js/app.js w/js/app.js
+index afd9639..d8b1eef 100644
+--- c/js/app.js
++++ w/js/app.js
+@@ -6,7 +6,7 @@ import {Codeplug, MODES, P25_NAC_ANY, NXDN_RAN_MAX, M17_CAN_MAX, CALL_TYPES, POW
+     TA_TX, APRS_CONFIGS_MAX, newAprsConfig, CustomDataDamaged, aprsSymbolChoices, aprsSymbolOf} from './codeplug/codeplug.js';
+ import * as L from './codeplug/layout.js';
+ import {RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY, radioBaud} from './radio/link.js';
+-import {GROUPS, SETTINGS, SETTINGS_SIZE, DTMF_DURATIONS_SIZE} from './codeplug/settings.js';
++import {ANALOG_PANEL_GROUP, GROUPS, SETTINGS, SETTINGS_SIZE, DTMF_DURATIONS_SIZE} from './codeplug/settings.js';
+ import {language} from './i18n.js';
+ import {VERSION} from './version.js';
+ import * as SAT from './codeplug/satellites.js';
+@@ -23,6 +23,7 @@ import {makeZip, readZip, isZip} from './codeplug/zip.js';
+ import {createFlasher} from './flasher.js';
+
+ const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
++const FEATURE_ANALOG_PANEL = 0x8000; // OpenDMR cable_link.c
+
+ let codeplug = new Codeplug();
+ let link = null;
+@@ -1439,7 +1440,9 @@ function viewDmrIds(main) {
+ let settingsGroup = GROUPS[0].key; // the group the Radio settings page shows
+
+ function viewRadioSettings(main) {
+-    const s = codeplug.settings;
++    const groups = [...GROUPS, ANALOG_PANEL_GROUP];
++    const showAnalogPanel = settingsGroup === ANALOG_PANEL_GROUP.key;
++    const s = showAnalogPanel ? codeplug.analogPanel : codeplug.settings;
+     const l = language();
+     const label = (x) => {
+         if (!Array.isArray(x)) return x;
+@@ -1450,12 +1453,12 @@ function viewRadioSettings(main) {
+     const groupName = (g) => (l === 'zh' ? g.zh : (l === 'es' ? (g.es ?? g.en) : g.en));
+     // one group at a time, chosen in the page head
+     const seg = el('span', {class: 'sms-seg'},
+-        ...GROUPS.map((g) => el('button', {class: settingsGroup === g.key ? 'on' : '', onclick: () => {
++        ...groups.map((g) => el('button', {class: settingsGroup === g.key ? 'on' : '', onclick: () => {
+             settingsGroup = g.key;
+             render();
+         }}, groupName(g))));
+-    main.append(pageHead(t('radioSettings'), s.valid ? seg : null));
+-    if (!s.valid) {
++    main.append(pageHead(t('radioSettings'), seg));
++    if (!showAnalogPanel && !s.valid) {
+         main.append(el('div', {class: 'card empty'}, t('settingsInvalid')));
+         return;
+     }
+@@ -1489,7 +1492,7 @@ function viewRadioSettings(main) {
+
+     function refresh() { // what applies depends on other settings; the minimum brightness may have moved
+         for (const {item, row, box} of controls) {
+-            const ok = s.applies(item);
++            const ok = showAnalogPanel || s.applies(item);
+             row.classList.toggle('na', !ok);
+             box.replaceChildren(ok ? control(item) : el('span', {class: 'na-text'}, t('na')));
+             if (ok && item.id === 'txPower') { // the default power into every channel and both VFOs
+@@ -1507,7 +1510,7 @@ function viewRadioSettings(main) {
+         }
+     }
+
+-    for (const g of GROUPS.filter((x) => x.key === settingsGroup)) {
++    for (const g of groups.filter((x) => x.key === settingsGroup)) {
+         const rows = el('div', {class: 'set-rows'});
+         for (const item of g.items) {
+             const box = el('div', {class: 'set-control'});
+@@ -3391,6 +3394,12 @@ async function speedBack() {
+ // The radio's regions as they are, our ranges replaced, the sectors that differ written; then the radio restarts
+ async function writeRadio() {
+     try {
++        const analog = codeplug.analogPanel;
++        const panelChanges = analog.pending;
++        const panelVisible = analog.visible;
++        if (panelChanges && !((await link.radioInfo()).features & FEATURE_ANALOG_PANEL)) {
++            throw new Error(t('analogPanelUnsupported'));
++        }
+         const noTle = () => codeplug.satellites.filter((s) => !s.tle1.trim() || !s.tle2.trim());
+         if (codeplug.satellites.length) { // the orbits as new as they get
+             if (!tleCatalog || tleCatalog.error) {
+@@ -3407,7 +3416,7 @@ async function writeRadio() {
+                 return;
+             }
+         }
+-        if (!storeCodeplug()) {
++        if (!storeCodeplug({includeAnalogPanel: false})) {
+             status('');
+             return;
+         }
+@@ -3427,6 +3436,9 @@ async function writeRadio() {
+         for (const [a, b] of ranges) {
+             target.set(codeplug.img.subarray(a, b), a);
+         }
++        if (panelChanges) {
++            analog.storeIn(new Codeplug(target), panelChanges, panelVisible); // merge into the radio's current block
++        }
+         // the text messages deleted: only where the radio still has the one read (it may have taken new ones over
+         // the oldest since)
+         for (const m of codeplug.smsDeletes) {
+@@ -3445,6 +3457,7 @@ async function writeRadio() {
+         }
+         radioImage = onRadio;
+         if (sectors.length === 0) {
++            analog.written(panelChanges, panelVisible);
+             await link.speedDown();
+             await link.closeScreen();
+             status(t('nothingToWrite'));
+@@ -3460,6 +3473,7 @@ async function writeRadio() {
+         codeplug.smsDeletes = [];
+         await link.speedDown();
+         await link.restart();
++        analog.written(panelChanges, panelVisible);
+         status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
+         toast(t('writeDone'));
+     } catch (e) {
+@@ -3474,9 +3488,9 @@ async function writeRadio() {
+ // The records into the image. Only when a change needs a new custom data block and that area is broken (#124: data
+ // where a free place should be) the user is asked to clear the broken part; once written, the radio's area is sound
+ // and nobody is asked again. false: they said no (nothing done)
+-function storeCodeplug() {
++function storeCodeplug(options) {
+     try {
+-        codeplug.store();
++        codeplug.store(options);
+         return true;
+     } catch (e) {
+         if (!(e instanceof CustomDataDamaged)) {
+@@ -3487,7 +3501,7 @@ function storeCodeplug() {
+             return false;
+         }
+         codeplug.repairCustomData(e.at);
+-        codeplug.store();
++        codeplug.store(options);
+         return true;
+     }
+ }
+@@ -3513,6 +3527,7 @@ async function openFile(file) {
+         return;
+     }
+     codeplug = new Codeplug(data.slice(head.length));
++    codeplug.analogPanel.useSavedOptions();
+     selectedChannel = null;
+     render();
+ }
+diff --git c/js/codeplug/codeplug.js w/js/codeplug/codeplug.js
+index 2b0ffa9..c4afe80 100644
+--- c/js/codeplug/codeplug.js
++++ w/js/codeplug/codeplug.js
+@@ -7,6 +7,7 @@ import * as L from './layout.js';
+ import {u16, setU16, u32, setU32, fromBcd, toBcd, readBcdBigEndian, writeBcdBigEndian, fill} from './bytes.js';
+ import * as gb from '../gb2312.js';
+ import {RadioSettings} from './settings.js';
++import {AnalogPanelOptions, ANALOG_PANEL_TYPE, ANALOG_PANEL_LENGTH} from './analog_panel.js';
+ import * as SAT from './satellites.js';
+ import * as TH from './themes.js';
+ import * as BOOT from './boot_image.js';
+@@ -276,6 +277,7 @@ export class Codeplug {
+     parse() {
+         const img = this.img;
+         this.settings = new RadioSettings(img); // edited in place in the image
++        this.analogPanel = new AnalogPanelOptions(this);
+         const satBlock = this.findCustomBlock(SAT.BLOCK_TYPE);
+         this.satellites = (satBlock && satBlock.length === SAT.BLOCK_LENGTH) ?
+             SAT.parseBlock(img.subarray(satBlock.data, satBlock.data + satBlock.length)) : [];
+@@ -649,8 +651,11 @@ export class Codeplug {
+     }
+
+     // The custom data blocks store() is about to write: {type, length} (the same conditions as there)
+-    pendingCustomBlocks() {
++    pendingCustomBlocks(includeAnalogPanel) {
+         const out = [];
++        if (includeAnalogPanel && this.analogPanel.fileChanges) {
++            out.push({type: ANALOG_PANEL_TYPE, length: ANALOG_PANEL_LENGTH});
++        }
+         if (this.satellitesDirty) {
+             out.push({type: SAT.BLOCK_TYPE, length: SAT.BLOCK_LENGTH});
+         }
+@@ -674,13 +679,17 @@ export class Codeplug {
+
+     // The records back into the image. CustomDataDamaged (nothing changed yet) when a block needs a new place and the
+     // custom data's chain is broken: repairCustomData() with the user's consent, then store() again
+-    store() {
++    store({includeAnalogPanel = true} = {}) {
+         const img = this.img;
+         const bad = this.customRepair ? -1 : this.customDataDamage();
+-        if (bad >= 0 && this.pendingCustomBlocks().some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
++        if (bad >= 0 && this.pendingCustomBlocks(includeAnalogPanel).some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
+             throw new CustomDataDamaged(bad);
+         }
+         this.customRanges = this.customRepair ? [this.customRepair] : [];
++        if (includeAnalogPanel && this.analogPanel.fileChanges) {
++            this.analogPanel.storeIn(this, this.analogPanel.fileChanges);
++            this.analogPanel.fileChanges = 0;
++        }
+         if (this.satellitesDirty) {
+             this.storeSatellites();
+         }
+diff --git c/js/codeplug/settings.js w/js/codeplug/settings.js
+index e1c02e2..5fa6cef 100644
+--- c/js/codeplug/settings.js
++++ w/js/codeplug/settings.js
+@@ -11,6 +11,11 @@ const MAGIC = 0x477B;
+ export const DTMF_DURATIONS_SIZE = 5;
+
+ const ONOFF = [[0, 'Off', '关', 'Desactivado'], [1, 'On', '开', 'Activado']];
++export const ANALOG_PANEL_GROUP = {key: 'analogPanel', en: 'Analog panel', zh: '模拟信道面板', es: 'Panel analógico', items: [
++    {id: 'rxDiagnostics', en: 'RX diagnostics', zh: '接收诊断', es: 'Diagnóstico de recepción', c: ONOFF},
++    {id: 'rxHistory', en: 'Recent receptions', zh: '最近接收记录', es: 'Últimas recepciones', c: ONOFF},
++    {id: 'aprsStatus', en: 'APRS status', zh: 'APRS 状态', es: 'Estado APRS', c: ONOFF},
++]};
+ const TONES = [[0, 'Off', '关', 'Desactivado'], [1, 'Beep', '单音', 'Pitido'], [2, 'Double', '双音', 'Doble'], [3, 'Rising', '上升', 'Ascendente'], [4, 'Falling', '下降', 'Descendente'],
+     [5, 'Morse K', '摩尔斯K', 'Morse K']];
+
+diff --git c/js/i18n.js w/js/i18n.js
+index 620a547..387c93f 100644
+--- c/js/i18n.js
++++ w/js/i18n.js
+@@ -131,6 +131,10 @@ const TEXTS = {
+     vfo: ['VFO', 'VFO', 'VFO'],
+     codeplug: ['码表', 'Codeplug', 'Codeplug'],
+     radioSettings: ['电台设置', 'Radio settings', 'Ajustes de radio'],
++    analogPanelUnsupported: [
++        '要写入模拟信道面板设置，请先更新到支持此功能的 OpenDMR 固件。',
++        'Update to an OpenDMR firmware that supports the analog panel settings before writing them.',
++        'Actualizá a un firmware OpenDMR compatible con los ajustes del panel analógico antes de escribirlos.'],
+     settingsInvalid: [
+         '还没有电台设置：请先从电台读取（电台从未保存过设置时也会这样）',
+         'No radio settings yet: read the radio first (or the radio never saved its settings)',
+diff --git c/js/radio/link.js w/js/radio/link.js
+index a014f1f..4018121 100644
+--- c/js/radio/link.js
++++ w/js/radio/link.js
+@@ -224,6 +224,7 @@ export class RadioLink {
+             git: text(8, 24),
+             build: text(24, 40),
+             flashId: d[40] | (d[41] << 8) | (d[42] << 16),
++            features: d.length >= 46 ? d[44] | (d[45] << 8) : 0,
+         };
+     }
+
+diff --git 1/js/codeplug/analog_panel.js 2/js/codeplug/analog_panel.js
+new file mode 100644
+index 0000000..dc58d42
+--- /dev/null
++++ 2/js/codeplug/analog_panel.js
+@@ -0,0 +1,64 @@
++import {u32} from './bytes.js';
++import {CUSTOM_DATA_END} from './layout.js';
++
++// OpenDMR extra_options.c: version, configured sections, visible sections, reserved.
++export const ANALOG_PANEL_TYPE = 0x44540009;
++export const ANALOG_PANEL_LENGTH = 4;
++const VERSION = 1;
++const SECTIONS = {rxDiagnostics: 1, rxHistory: 2, aprsStatus: 4};
++const ALL = SECTIONS.rxDiagnostics | SECTIONS.rxHistory | SECTIONS.aprsStatus;
++const OPT1 = 0x6140;
++const OPT1_MAGIC = 0x3154504F;
++const HIDE_RECENT = 1 << 2;
++
++export class AnalogPanelOptions {
++    constructor(codeplug) {
++        const img = codeplug.img;
++        const block = codeplug.findCustomBlock(ANALOG_PANEL_TYPE);
++        const legacyHidden = u32(img, OPT1) === OPT1_MAGIC && (u32(img, OPT1 + 4) & HIDE_RECENT);
++        this.defaults = legacyHidden ? ALL & ~SECTIONS.rxHistory : ALL;
++        this.compatible = !block || (block.length === ANALOG_PANEL_LENGTH &&
++            block.data + block.length <= CUSTOM_DATA_END && img[block.data] === VERSION);
++        this.configured = block && this.compatible ? img[block.data + 1] : 0;
++        this.visible = block && this.compatible ? img[block.data + 2] : 0;
++        this.reserved = block && this.compatible ? img[block.data + 3] : 0;
++        this.pending = 0;
++        this.fileChanges = 0;
++    }
++
++    get(id) {
++        const bit = SECTIONS[id];
++        const shown = (this.configured & bit) ? this.visible : this.defaults;
++        return Number(Boolean(shown & bit));
++    }
++
++    set(id, value) {
++        const bit = SECTIONS[id];
++        this.configured |= bit;
++        this.visible = value ? this.visible | bit : this.visible & ~bit;
++        this.pending |= bit;
++        this.fileChanges |= bit;
++    }
++
++    useSavedOptions() {
++        this.pending = this.configured & ALL;
++    }
++
++    storeIn(codeplug, mask, visible = this.visible) {
++        const current = codeplug.analogPanel;
++        if (!current.compatible) {
++            throw new Error('Unsupported analog panel configuration version');
++        }
++        if (!codeplug.findCustomBlock(ANALOG_PANEL_TYPE) && codeplug.customDataDamage() >= 0) {
++            throw new Error('The analog panel settings cannot be added to damaged custom data');
++        }
++        const configured = current.configured | mask;
++        const shown = (current.visible & ~mask) | (visible & mask);
++        const bytes = new Uint8Array([VERSION, configured, shown, current.reserved]);
++        codeplug.storeCustomBlock(ANALOG_PANEL_TYPE, bytes, 'analog panel settings');
++    }
++
++    written(mask, visible) {
++        this.pending &= ~(mask & ~(this.visible ^ visible));
++    }
++}
+diff --git 1/tools/web/tests/test-analog-panel.mjs 2/tools/web/tests/test-analog-panel.mjs
+new file mode 100644
+index 0000000..73a37c2
+--- /dev/null
++++ 2/tools/web/tests/test-analog-panel.mjs
+@@ -0,0 +1,56 @@
++import assert from 'node:assert/strict';
++import {Codeplug} from '../../../js/codeplug/codeplug.js';
++import {setU32} from '../../../js/codeplug/bytes.js';
++import {ANALOG_PANEL_TYPE} from '../../../js/codeplug/analog_panel.js';
++import {RadioLink} from '../../../js/radio/link.js';
++
++const values = (cp) => ['rxDiagnostics', 'rxHistory', 'aprsStatus'].map((id) => cp.analogPanel.get(id));
++const contents = (cp, type) => {
++    const {data, length} = cp.findCustomBlock(type);
++    return [...cp.img.subarray(data, data + length)];
++};
++const image = Codeplug.blankImage();
++assert.deepEqual(values(new Codeplug(image)), [1, 1, 1]);
++setU32(image, 0x6140, 0x3154504F);
++setU32(image, 0x6144, 4);
++const file = new Codeplug(image);
++assert.deepEqual(values(file), [1, 0, 1]);
++file.analogPanel.set('rxDiagnostics', 0);
++file.analogPanel.set('rxHistory', 1);
++file.store({includeAnalogPanel: false});
++assert.equal(file.findCustomBlock(ANALOG_PANEL_TYPE), null);
++file.store();
++assert.equal(file.analogPanel.pending, 3);
++assert.deepEqual(contents(file, ANALOG_PANEL_TYPE), [1, 3, 2, 0]);
++const restored = new Codeplug(file.img.slice());
++assert.deepEqual(values(restored), [0, 1, 1]);
++restored.analogPanel.useSavedOptions();
++assert.equal(restored.analogPanel.pending, 3);
++
++const other = new Codeplug();
++const UNRELATED_BLOCK = 0x44540002;
++other.storeCustomBlock(UNRELATED_BLOCK, new Uint8Array(132).fill(11), 'key map');
++other.storeCustomBlock(ANALOG_PANEL_TYPE, new Uint8Array([1, 0x84, 0x80, 13]), 'analog panel');
++const target = new Codeplug(other.img);
++restored.analogPanel.storeIn(target, restored.analogPanel.pending);
++assert.deepEqual(contents(target, ANALOG_PANEL_TYPE), [1, 0x87, 0x82, 13]);
++assert.deepEqual(contents(target, UNRELATED_BLOCK), Array(132).fill(11));
++assert.deepEqual(values(new Codeplug(target.img)), [0, 1, 0]);
++
++const pending = restored.analogPanel.pending;
++const shown = restored.analogPanel.visible;
++restored.analogPanel.set('rxDiagnostics', 1);
++restored.analogPanel.written(pending, shown);
++assert.equal(restored.analogPanel.pending, 1);
++target.img[target.findCustomBlock(ANALOG_PANEL_TYPE).data] = 2;
++assert.throws(() => restored.analogPanel.storeIn(new Codeplug(target.img), 1), /Unsupported/);
++assert.equal(contents(target, ANALOG_PANEL_TYPE)[0], 2);
++
++for (const length of [44, 46]) {
++    const reply = new Uint8Array(length);
++    reply[0] = 3;
++    if (length > 44) reply[45] = 0x80;
++    assert.equal((await RadioLink.prototype.radioInfo.call({read: async () => reply})).features,
++        length > 44 ? 0x8000 : 0);
++}
++console.log('Analog panel defaults, file round trip, merged radio changes, future block and capability passed');
