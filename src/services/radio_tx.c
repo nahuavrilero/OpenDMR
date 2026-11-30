@@ -119,6 +119,7 @@ void transmit_on(void)
     bool wide = is_wide();
     uint32_t tx = rs.channel.tx_freq;
 
+    aprs_rx_capture_stop();
     squelch_close();
     rx_beep_cancel();
     leds_red(true);

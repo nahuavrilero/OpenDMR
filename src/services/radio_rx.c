@@ -47,6 +47,7 @@
 #include "ui.h"
 #include "sound.h"
 #include "systime.h"
+#include "aprs_rx.h"
 #include "codeplug.h"
 #include "dmr.h"
 #include "p25_radio.h"
@@ -221,6 +222,14 @@ static void audio_switch(void)
     gpio_output(PIN_AUDIO_SW, (audio_sw_fm || audio_sw_broadcast) && !beep_path);
 }
 
+static void select_fm_audio(bool direct)
+{
+    taskENTER_CRITICAL();
+    audio_sw_fm = direct;
+    audio_switch();
+    taskEXIT_CRITICAL();
+}
+
 static void RAM_CODE audio_amp(bool on)
 {
     taskENTER_CRITICAL();
@@ -242,7 +251,9 @@ void squelch_close(void)
 {
     analog_rx_end();
     audio_amp(false);
-    trx_af_out(false);
+    if (!aprs_rx_active()) {
+        trx_af_out(false);
+    }
     leds_green(false);
     if (rs.has_carrier || rs.speaker_open) {
         rs.has_carrier = false;
@@ -275,6 +286,63 @@ void receive_on(void)
     trx_set_frequency(rs.channel.rx_freq, wide);
     trx_receive(wide);
     trx_set_rx_tone(is_fm() ? rs.channel.rx_tone : CODEPLUG_CSS_NONE);
+}
+
+// Only a named FM memory with an APRS configuration, while the receiver stays on it.
+bool aprs_rx_wanted(void)
+{
+    uint8_t config = rs.channel.aprs_config_index;
+
+    return is_fm() && rs.channel_number && config && (config <= CODEPLUG_APRS_CONFIGS_MAX) && !rs.is_scanning &&
+           !rs.is_transmitting && !rs.broadcast_needs_amp && !aprs_tuned_away();
+}
+
+static void restore_fm_audio(void)
+{
+    squelch_close();
+    trx_set_fm(factory_cal_analog_rx_volume());
+    select_fm_audio(true);
+    receive_on();
+    rx_settle(TUNE_SETTLE_MS);
+}
+
+void aprs_rx_capture_stop(void)
+{
+    if (aprs_rx_active()) {
+        aprs_rx_stop();
+        restore_fm_audio();
+    }
+}
+
+void aprs_rx_capture_update(void)
+{
+    static bool retry_wait;
+    static uint32_t tried_ms;
+
+    if (!aprs_rx_wanted()) {
+        aprs_rx_capture_stop();
+        retry_wait = false;
+        return;
+    }
+    if (aprs_rx_active() || eco_rx_off() || (retry_wait && systime_get_ms() - tried_ms < 1000)) {
+        return;
+    }
+
+    // The regular FM setup on the FD6818 can leave the HR_C7000's recording without audio. Use the same raw AF path
+    // as the software receivers and let the HR_C7000 drive the speaker when the squelch opens.
+    squelch_close();
+    select_fm_audio(false);
+    trx_set_fm_discriminator();
+    receive_on();
+    trx_dmr_af(true);
+    if (!aprs_rx_start(rs.channel_number, rs.channel.rx_freq, rs.channel.aprs_config_index)) {
+        restore_fm_audio();
+        tried_ms = systime_get_ms();
+        retry_wait = true;
+    } else {
+        retry_wait = false;
+        rx_settle(TUNE_SETTLE_MS);
+    }
 }
 
 // The channel asked for (radio_set_channel())
@@ -321,6 +389,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     const factory_cal_t *cal = factory_cal_get();
     bool was_analog = is_analog();
 
+    aprs_rx_capture_stop();
     eco_reset(); // the channel is set up receiving: the power saving starts over
     analog_sample_ready = false;
 
@@ -374,10 +443,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     scan_samples = 0;
     // FM as the stock firmware: the speaker from the FD6818's audio output; through the baseband (switch low, as the
     // DMR receive needs it) the CPU, flash and display activity was heard in the FM audio
-    taskENTER_CRITICAL();
-    audio_sw_fm = is_analog();
-    audio_switch();
-    taskEXIT_CRITICAL();
+    select_fm_audio(is_analog());
     // The mic to the FD6818 for FM (high), to the modem's codec for DMR (low), set with the mode as the stock firmware
     // does: switched at each DMR transmission, it put a DC step and a click (to -32000) into the first 100 ms of the
     // capture, sent as a pop at the start of every transmission
@@ -646,7 +712,9 @@ void RAM_CODE squelch_check(void)
     if (!rs.has_carrier && open && analog_sample_ready) {
         rs.has_carrier = true;
         css_missing = 0;
-        trx_af_out(true);
+        if (!aprs_rx_active()) {
+            trx_af_out(true);
+        }
         leds_green(true);
         post_signal();
     } else if (rs.has_carrier && close) {

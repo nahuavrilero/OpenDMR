@@ -30,6 +30,7 @@
 #include "draw.h"
 #include "fonts.h"
 #include "text.h"
+#include <string.h>
 
 // Layout of docs/ui-design.md 5.1, in LCD pixels. The zone line starts at y 44: the OpenGD77 header redraw clears and sends
 // the LCD rows above 40.
@@ -105,6 +106,58 @@ static void draw_analog(int32_t y, int32_t step, const channel_panel_data_t *dat
     }
 }
 
+#define PACKET_PAGE_SIZE 64
+
+static const char *packet_page_end(const char *start, int32_t width)
+{
+    const char *p = start;
+    const char *last_break = NULL;
+
+    while (*p) {
+        const char *next = p;
+        uint32_t code = font_utf8_next(&next);
+        char glyph[5] = {0};
+
+        if (next - start >= PACKET_PAGE_SIZE) {
+            break;
+        }
+        memcpy(glyph, p, (size_t)(next - p));
+        int32_t advance = font_text_width(&font_roboto17, glyph);
+        if (advance > width) {
+            break;
+        }
+        width -= advance;
+        if (code == ' ' || code == '-') {
+            last_break = next;
+        }
+        p = next;
+    }
+    return (*p && last_break && p - last_break <= 7) ? last_break : p;
+}
+
+static void draw_packet(int32_t y, const char *packet, uint32_t page)
+{
+    const int32_t width = FB_WIDTH - 2 * WIDGET_MARGIN;
+    unsigned pages = 0;
+
+    for (const char *p = packet; *p; p = packet_page_end(p, width)) {
+        pages++;
+    }
+    if (!pages) {
+        return;
+    }
+    const char *start = packet;
+    for (unsigned i = page % pages; i > 0; i--) {
+        start = packet_page_end(start, width);
+    }
+    size_t length = (size_t)(packet_page_end(start, width) - start);
+    char line[PACKET_PAGE_SIZE];
+
+    memcpy(line, start, length);
+    line[length] = 0;
+    draw_text(WIDGET_MARGIN, y, line, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+}
+
 void channel_panel_draw(const channel_panel_data_t *data)
 {
     static const font_t *const name_fonts[] = {&font_roboto44_bold, &font_roboto32_bold};
@@ -153,8 +206,11 @@ void channel_panel_draw(const channel_panel_data_t *data)
     const int32_t separator_y = rows[ROW_LINE].y;
     const int32_t line_y = separator_y + LINE_TEXT_Y;
 
-    // an FM channel without a tone: its squelch only
-    if (!rows[ROW_LINE].removed && ((data->line_icon < ICONS_COUNT) || data->line_right)) {
+    if (!rows[ROW_LINE].removed && data->line_packet) {
+        draw_hline(x, separator_y, FB_WIDTH - (2 * WIDGET_MARGIN), THEME_COLOUR_LINE);
+        draw_packet(separator_y + (rows[ROW_LINE].height - font_roboto17.line_height) / 2,
+                    data->line_packet, data->line_packet_page);
+    } else if (!rows[ROW_LINE].removed && ((data->line_icon < ICONS_COUNT) || data->line_right)) {
         const font_t *font = &font_roboto20;
         int32_t lx = x;
 

@@ -76,7 +76,7 @@
 #include "ysf_hash.h"
 #include "fm_radio.h"
 #include "contacts.h"
-#include "aprs.h"
+#include "aprs_rx.h"
 
 #define S_METER_Y 250 // the compact one over the bottom bar, as on the VFO screen
 
@@ -1038,9 +1038,10 @@ static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *label
             }
         }
     }
-    if (panel->rx_dbm || panel->rx_history[0] || panel->aprs_status) {
+    if (panel->rx_dbm || panel->rx_history[0] || panel->aprs_status || panel->line_packet) {
         ui_timer_start(1000); // elapsed time of receptions and the next APRS beacon while the channel is idle
-    } else {
+    }
+    if (!panel->rx_dbm && !panel->rx_history[0] && !panel->aprs_status) {
         panel->removed |= CHANNEL_PANEL_RECENT_ROWS;
     }
 }
@@ -1059,6 +1060,7 @@ static void draw(void)
     char cc_text[16];
     char detail[24];
     char squelch[24];
+    char packet[APRS_RX_TEXT_SIZE];
     analog_panel_text_t analog;
     uint32_t now = systime_get_ms();
     dmr_call_t call;
@@ -1196,24 +1198,34 @@ static void draw(void)
         bottom.mode = "YSF";
         bottom.item2 = "12.5K";
     } else {
-        uint16_t tone = (channel.rx_tone != CODEPLUG_CSS_NONE) ? channel.rx_tone : channel.tx_tone;
+        uint8_t config = radio_ch.aprs_config_index;
 
-        if (tone != CODEPLUG_CSS_NONE) {
-            tones_format(tone, line, sizeof(line));
-            panel.line_icon = ICONS_TONE;
-            panel.line_text = line;
+        if (has_channel && (radio_ch.mode == CODEPLUG_MODE_FM) && config && (config <= CODEPLUG_APRS_CONFIGS_MAX)) {
+            uint32_t received_ms;
+
+            panel.line_packet = "APRS RX";
+            if (!scan.active && aprs_rx_latest(radio_channel_number(), radio_ch.rx_freq, config, packet, &received_ms)) {
+                panel.line_packet = packet;
+                panel.line_packet_page = (systime_get_ms() - received_ms) / 2500;
+            }
+        } else {
+            uint16_t tone = (channel.rx_tone != CODEPLUG_CSS_NONE) ? channel.rx_tone : channel.tx_tone;
+            int sql = (channel.sql != 0) ? channel.sql : settings.squelch_defaults[radio_band_of(channel.rx_freq)];
+
+            if (tone != CODEPLUG_CSS_NONE) {
+                tones_format(tone, line, sizeof(line));
+                panel.line_icon = ICONS_TONE;
+                panel.line_text = line;
+            }
+            snprintf(squelch, sizeof(squelch), "%d%%", (sql - SQUELCH_MIN) * SQUELCH_PERCENT_STEP);
+            panel.line_right = squelch;
+            panel.line_right_squelch = true;
         }
         bottom.mode = codeplug_mode_name(channel.mode);
         bottom.item2 = (((channel.mode == CODEPLUG_MODE_FM) && (channel.flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K");
         if (codeplug_mode_is_ssb(channel.mode)) {
             bottom.item2 = "3K";
         }
-        // the squelch always on the line, right, after its icon, as the VFO screen shows it
-        int sql = (channel.sql != 0) ? channel.sql : settings.squelch_defaults[radio_band_of(channel.rx_freq)];
-
-        snprintf(squelch, sizeof(squelch), "%d%%", (sql - SQUELCH_MIN) * SQUELCH_PERCENT_STEP);
-        panel.line_right = squelch;
-        panel.line_right_squelch = true;
         if (has_channel && !scan.active) {
             analog_panel(&panel, &analog);
         }

@@ -215,7 +215,9 @@ bool afrx_start(const afrx_ops_t *ops)
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(5));
-    overlay_claim(ops->overlay);
+    if (ops->overlay != OVERLAY_NONE) {
+        overlay_claim(ops->overlay);
+    }
     tx_want = false;
     current = ops;
     receive_again(ops);
@@ -234,12 +236,16 @@ void afrx_stop(void)
     while (busy) { // the task done with the overlay
         vTaskDelay(1);
     }
-    voice_play_stop();
+    if (o->play) {
+        voice_play_stop();
+    }
     afrec_stop();
     if (o->end_call) {
         o->end_call();
     }
-    overlay_release(o->overlay);
+    if (o->overlay != OVERLAY_NONE) {
+        overlay_release(o->overlay);
+    }
     current = NULL;
 }
 

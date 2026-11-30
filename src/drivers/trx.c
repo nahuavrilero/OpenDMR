@@ -149,6 +149,12 @@ void trx_set_fm(uint8_t rx_volume)
     trx_set_demod(TRX_DEMOD_FM);
 }
 
+// The chip's digital receive table routes its FM discriminator to the HR_C7000. Keep FM bandwidth selection.
+void trx_set_fm_discriminator(void)
+{
+    drv->dmr_settings();
+}
+
 void trx_set_demod(trx_demod_t new_demod)
 {
     demod = new_demod;

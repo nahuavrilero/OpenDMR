@@ -276,6 +276,10 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - In this fork's CPS, **Radio settings → Analog panel** sets the visibility of the RX diagnostics, recent
   receptions and APRS status independently. Read the radio, edit the options, then write to the radio. If
   recent receptions have never been set in the CPS, they follow the radio's Hide recent callers option.
+- On an FM memory with an APRS configuration in single watch, the APRS receive row shows the source callsign
+  and the text of the latest valid 1200-baud packet. Position comments appear before the coordinates, and the
+  Mic-E reports show their status text. Long packets cycle through the row. The receiver stays awake
+  on this channel to catch short bursts. The current beacon transmit status is still shown on its own row.
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
   - the caller's callsign, large (its DMR ID when not known);

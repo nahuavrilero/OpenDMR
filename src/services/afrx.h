@@ -48,7 +48,7 @@ typedef struct {
 
 typedef struct {
     uint32_t bw;                     // the recording's FM_BANDWIDTH (AFREC_BW_...)
-    int overlay;                     // OVERLAY_AMBE, OVERLAY_M17 (vocoder.h)
+    int overlay;                     // OVERLAY_NONE or the vocoder overlay (vocoder.h)
     const voice_play_cfg_t *play;    // its playback
     void (*rx_init)(void);           // the receiver's state from scratch (starting, and after transmitting)
     void (*samples)(int16_t *x, int n); // a recorded half
