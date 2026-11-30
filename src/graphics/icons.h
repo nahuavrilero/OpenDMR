@@ -62,6 +62,7 @@ typedef enum {
     ICONS_MAIL,          // envelope
     ICONS_SQUELCH,       // signal bars under a threshold line (14 wide)
     ICONS_LOCATION_NO_FIX, // map pin with a cross, the GPS is on and has no position fix
+    ICONS_LAST_RX,       // incoming arrow over a clock
     ICONS_COUNT
 } icons_id_t;
 

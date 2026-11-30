@@ -372,6 +372,8 @@ screen with one more path watched: the **selected path** is the home screen's ch
   timeslot and talk group, or the tone.
 - A path with a signal: a green bar on its left, its S meter on the last line. A DMR call: the caller's callsign
   replaces the name (its ID when not known), the ID goes top right and the path's name to the left of the header.
+- A green arrow over a clock marks the last path that opened receive audio. It stays after the green bar goes out
+  and clears when that path changes channel, receive frequency or mode, or when Dual Watch is switched off.
 - **Transmit**: on the selected path; within 10 s after a signal on the other path, the PTT answers on that path (the
   `PTT` badge is there then).
 - Bottom bar: Menu on the left; on the right where the back key goes (VFO or Channel), Close while SK2 is held.

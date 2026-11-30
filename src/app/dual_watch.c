@@ -122,6 +122,12 @@ static uint32_t state_ms;  // when the path was tuned, or the state started
 static uint32_t signal_ms; // the last time the signal was there
 static int heard = -1;     // the path heard last
 static uint32_t heard_ms;
+static struct {
+    int path;
+    int16_t ref;
+    uint32_t frequency;
+    uint8_t mode;
+} last_rx = {.path = -1};
 static uint32_t redraw_ms;
 static bool opening = false;     // turned on: the home screen's channel or VFO becomes the selected path, on top
 static bool transmitted = false; // the transmit screen was pushed: back from it, stay on that path
@@ -144,6 +150,7 @@ void dual_watch_set(bool on)
     scan_paused = false; // turned on or off (the quick menu) during a scan: as asked
     opening = on && !dual_watch_is_on();
     if (on != dual_watch_is_on()) {
+        last_rx.path = -1;
         memset(kept, 0, sizeof(kept)); // on or off: the channels' squelch as they have it
     }
     settings_set_option(BIT_DUAL_WATCH, on);
@@ -294,6 +301,14 @@ static void load_paths(void)
 
     load_path(0);
     load_path(1);
+    if (last_rx.path >= 0) {
+        const codeplug_channel_t *channel = &paths[last_rx.path].channel;
+
+        if ((path_ref(last_rx.path) != last_rx.ref) || (channel->rx_freq != last_rx.frequency) ||
+            (channel->mode != last_rx.mode)) {
+            last_rx.path = -1;
+        }
+    }
     if (!paths[sel].vfo) {
         kept[sel].ref = path_ref(sel);
         kept[sel].sql = paths[sel].channel.sql;
@@ -382,6 +397,12 @@ static bool watch(uint32_t now)
                 }
             }
             break;
+    }
+    if ((state == STATE_RECEIVING) && (was != STATE_RECEIVING)) {
+        last_rx.path = current;
+        last_rx.ref = path_ref(current);
+        last_rx.frequency = paths[current].channel.rx_freq;
+        last_rx.mode = paths[current].channel.mode;
     }
     if ((state != was) || ((state == STATE_RECEIVING) && ((now - redraw_ms) >= DW_REDRAW_RX_MS))) {
         redraw_ms = now;
@@ -638,14 +659,18 @@ static void draw_panel(int i, int tx)
     }
 
     // CH n or VFO (a call: the path's name); on the right "PTT" (the transmit path), the mode and the power
+    char header[sizeof(p->name)];
+
     if (caller) {
-        snprintf(buffer, sizeof(buffer), "%s", p->name);
+        snprintf(header, sizeof(header), "%s", p->name);
     } else if (p->vfo) {
-        snprintf(buffer, sizeof(buffer), "VFO");
+        snprintf(header, sizeof(header), "VFO");
     } else {
-        snprintf(buffer, sizeof(buffer), "CH %d", path_ref(i));
+        snprintf(header, sizeof(header), "CH %d", path_ref(i));
     }
-    draw_text(lx, rows[ROW_HEADER].y, buffer, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    if (i == last_rx.path) {
+        lx += icons_draw(lx, rows[ROW_HEADER].y + 1, ICONS_LAST_RX, THEME_COLOUR_RX) + 3;
+    }
     // The transmit path: the transmit icon, white on the transmit colour (as the TX labels), in a place of its own kept
     // free on the other path too: the mode and the power stay where they are
     int32_t ptt_w = 22;
@@ -663,6 +688,9 @@ static void draw_panel(int i, int tx)
                  bottom_bar_power_label((power < 10) ? power : 9));
     }
     draw_text(right, rows[ROW_HEADER].y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+    int32_t header_width = right - font_text_width(&font_roboto17, buffer) - 6 - lx;
+
+    draw_text_fitted(lx, rows[ROW_HEADER].y, header, &font_roboto17, header_width, THEME_COLOUR_TEXT_LABEL);
 
     int32_t name_w = (FB_WIDTH - WIDGET_MARGIN) - x; // the whole line (#220: the squelch on the detail line)
 
