@@ -440,7 +440,7 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 
 <img src="manual/en/firmware-info.png" alt="Firmware info">
 
-Version (git commit), build time, chip, model, credits.
+Version (git commit), fork credit, build time, chip, model, and credits. Use ▲ ▼ or the knob to scroll.
 
 ### Last heard
 
