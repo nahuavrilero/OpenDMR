@@ -88,6 +88,21 @@ update mode). The vocoder is built straight from `vocoder/c/ambe/` by `src/Makef
 `py tools/fonts/mkfont_pack.py` → `tools/fonts/build/cjk.bin`; languages and fonts are written by the CPS
 (or `tools/lang/lang_tool.py`), see [docs/i18n.en.md](docs/i18n.en.md).
 
+### Linux
+
+Install Bash, Git and GNU Make. Place the native C-SKY GCC toolchain in `toolchain/csky-elf/` so that
+`toolchain/csky-elf/bin/csky-elf-gcc` is executable. The Linux build has been tested with GCC 14.2.0.
+From the repository root, run:
+
+```bash
+./tools/build-linux.sh
+```
+
+The script compiles the current working tree and prints the directory containing the two firmware images, the ELF
+and the link map. It stores builds and caches the pinned submodule sources under `~/Work/OpenDMR-build` by default.
+Set `OPENDMR_BUILD_DIR` to use another location. GitHub access is needed the first time an uninitialized submodule
+revision is requested.
+
 ## Flashing (development)
 
 Replace `COM6` in the commands with your programming cable's port: plug the cable in and look under Device Manager →
