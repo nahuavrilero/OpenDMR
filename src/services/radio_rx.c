@@ -46,6 +46,7 @@
 #include "factory_cal.h"
 #include "ui.h"
 #include "sound.h"
+#include "systime.h"
 #include "codeplug.h"
 #include "dmr.h"
 #include "p25_radio.h"
@@ -89,6 +90,49 @@ static volatile uint8_t noise_raw = 255;
 static uint8_t samples[SIGNAL_SAMPLES];
 static uint8_t sample_index = 0;
 static volatile uint8_t signal_shown = 0;
+static bool analog_sample_ready;
+
+#define RX_HISTORY_SIZE 16
+static struct {
+    uint16_t number;
+    uint32_t frequency;
+    radio_rx_entry_t entry;
+} rx_history[RX_HISTORY_SIZE];
+static uint8_t rx_history_head;
+static uint8_t rx_history_count;
+static uint32_t rx_started_ms;
+static int16_t rx_peak_dbm;
+static bool rx_recording;
+
+static void RAM_CODE analog_rx_end(void)
+{
+    if (!rx_recording) {
+        return;
+    }
+    uint32_t now = systime_get_ms();
+
+    rx_history[rx_history_head].number = rs.channel_number;
+    rx_history[rx_history_head].frequency = rs.channel.rx_freq;
+    rx_history[rx_history_head].entry = (radio_rx_entry_t){now, now - rx_started_ms, rx_peak_dbm};
+    rx_history_head = (rx_history_head + 1) % RX_HISTORY_SIZE;
+    if (rx_history_count < RX_HISTORY_SIZE) {
+        rx_history_count++;
+    }
+    rx_recording = false;
+}
+
+static void RAM_CODE analog_rx_sample(uint8_t signal)
+{
+    int16_t dbm = (int16_t)signal - ((rs.channel.rx_freq >= UHF_FROM) ? 167 : 177);
+
+    if (!rx_recording) {
+        rx_started_ms = systime_get_ms();
+        rx_peak_dbm = dbm;
+        rx_recording = true;
+    } else if (dbm > rx_peak_dbm) {
+        rx_peak_dbm = dbm;
+    }
+}
 
 /* Channel facts */
 
@@ -196,6 +240,7 @@ void RAM_CODE post_signal(void)
 
 void squelch_close(void)
 {
+    analog_rx_end();
     audio_amp(false);
     trx_af_out(false);
     leds_green(false);
@@ -237,13 +282,20 @@ void apply_channel(void)
 {
     static codeplug_channel_t next; // not on the radio task's stack
     bool valid;
+    uint16_t number;
 
     taskENTER_CRITICAL();
     memcpy(&next, &rs.requested, sizeof(next));
     valid = rs.has_requested;
+    number = rs.requested_number;
     rs.has_new_channel = false;
     taskEXIT_CRITICAL();
+    if ((number || rs.channel_number) && is_analog() &&
+        ((number != rs.channel_number) || (next.rx_freq != rs.channel.rx_freq))) {
+        squelch_close();
+    }
     tune_channel(&next, valid);
+    rs.channel_number = number;
 }
 
 #define RETUNE_ONLY_MAX 5000 // 50 kHz (10 Hz units): farther, the whole set up (another band's LNA, calibration)
@@ -270,6 +322,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     bool was_analog = is_analog();
 
     eco_reset(); // the channel is set up receiving: the power saving starts over
+    analog_sample_ready = false;
 
     // An analog channel only retuned: the receiver moved as it is, the squelch and the speaker left as they are (the
     // whole set up below closed the squelch at each step: a gap and a click in a satellite's downlink every few
@@ -572,6 +625,7 @@ void RAM_CODE squelch_check(void)
     signal_raw = signal;
     noise_raw = noise;
     add_sample(signal);
+    analog_sample_ready = ((int32_t)(xTaskGetTickCount() - settled_at) >= 0);
 
     if (fm) {
         open = (noise < level);
@@ -589,7 +643,7 @@ void RAM_CODE squelch_check(void)
         }
         close = (signal_low >= hold);
     }
-    if (!rs.has_carrier && open && ((int32_t)(xTaskGetTickCount() - settled_at) >= 0)) {
+    if (!rs.has_carrier && open && analog_sample_ready) {
         rs.has_carrier = true;
         css_missing = 0;
         trx_af_out(true);
@@ -617,6 +671,7 @@ void RAM_CODE squelch_check(void)
         post_signal();
     } else if (rs.speaker_open && !tone_ok) {
         if (++css_missing >= CSS_HOLD) { // a tone is often lost a moment on a strong deviation
+            analog_rx_end();
             rs.speaker_open = false;
             css_missing = 0;
             audio_amp(false);
@@ -625,6 +680,14 @@ void RAM_CODE squelch_check(void)
         }
     } else {
         css_missing = 0;
+    }
+    // An always-open squelch with no tone can't distinguish a reception from idle noise.
+    bool detects_rx = tone || (fm ? (level < SQUELCH_OPEN) : (level > 0));
+
+    if (rs.speaker_open && rs.channel_number && analog_sample_ready && !rs.is_scanning && detects_rx) {
+        analog_rx_sample(signal);
+    } else {
+        analog_rx_end();
     }
 }
 
@@ -729,6 +792,31 @@ bool radio_audio_heard(void)
 bool radio_is_receiving(void)
 {
     return rs.speaker_open || rs.audio_needs_amp;
+}
+
+void radio_get_analog_rx(uint16_t number, uint32_t frequency, radio_analog_rx_t *out)
+{
+    *out = (radio_analog_rx_t){0};
+    if (number == 0) {
+        return;
+    }
+
+    taskENTER_CRITICAL();
+    out->available = (rs.channel_number == number) && (rs.channel.rx_freq == frequency) && is_analog() &&
+                     analog_sample_ready && !rs.is_transmitting && !aprs_tuned_away() && !rs.is_scanning;
+    if (out->available) {
+        out->carrier = rs.has_carrier;
+        out->audio = rs.speaker_open;
+        out->dbm = (int16_t)radio_signal_dbm();
+    }
+    for (uint8_t i = 0; (i < rx_history_count) && (out->count < RADIO_RECENT_RX_COUNT); i++) {
+        uint8_t slot = (rx_history_head + RX_HISTORY_SIZE - 1 - i) % RX_HISTORY_SIZE;
+
+        if ((rx_history[slot].number == number) && (rx_history[slot].frequency == frequency)) {
+            out->recent[out->count++] = rx_history[slot].entry;
+        }
+    }
+    taskEXIT_CRITICAL();
 }
 
 uint8_t radio_signal(void)

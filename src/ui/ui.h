@@ -117,6 +117,7 @@ typedef struct {
     // The channel the radio is on, made from the screen's data as they are now; NULL (most screens): the one of the
     // screen under it. Screens don't tune the radio: the UI task asks after each event, as it draws (ui_tune()).
     const codeplug_channel_t *(*channel)(void);
+    uint16_t (*channel_number)(void); // codeplug number for the channel above; NULL for a temporary channel
 } ui_screen_t;
 
 // Starts the UI task with the home screen (channel or VFO) at the bottom, and on_top (NULL: none) over it, entered

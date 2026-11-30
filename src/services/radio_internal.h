@@ -73,6 +73,7 @@ typedef struct {
 typedef struct {
     // What the UI asks (radio.c's API), read by the task
     codeplug_channel_t requested;
+    uint16_t requested_number;     // codeplug channel number, or 0 for a temporary channel
     volatile bool has_requested;    // a channel given (radio_set_channel(), not NULL)
     volatile uint32_t channel_gen;  // counts the channels given: a request is refused once it changed
     volatile bool has_new_channel;  // a channel given, not applied yet
@@ -81,6 +82,7 @@ typedef struct {
 
     // What the task uses
     codeplug_channel_t channel;    // the channel tuned (a beacon's own frequency while it is sent)
+    uint16_t channel_number;       // of the user's tuned channel
     bool has_channel;
     bool dmr_running;              // the modem and the FD6818 in DMR (DMR, P25, NXDN channels)
     bool p25_running;              // the P25 receiver runs (p25_radio.c)

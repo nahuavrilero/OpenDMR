@@ -84,6 +84,12 @@ typedef struct {
     const char *recent_detail[CHANNEL_PANEL_RECENT]; // after the caller: the talk group or "PC"; NULL: none
     const char *recent_when[CHANNEL_PANEL_RECENT];   // right aligned on the row, e.g. "3 min"
     uint8_t recent_count;                            // rows drawn, 0 .. CHANNEL_PANEL_RECENT
+    const char *rx_dbm;    // the analog diagnostics, present on a single-watch memory channel
+    const char *rx_state;
+    theme_colour_t rx_state_colour;
+    const char *rx_history[CHANNEL_PANEL_RECENT]; // age / duration / peak dBm; NULL: no history row
+    const char *aprs_status; // APRS plus the current status or last transmit result
+    const char *aprs_mode;   // right aligned, with the countdown in Auto
 } channel_panel_data_t;
 
 // Rows of the channel panel that can be left out (removed); a row only empty this time (no tone, no callers) keeps

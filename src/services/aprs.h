@@ -31,6 +31,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "codeplug.h"
+#include "text.h"
 
 // APRS position beacons (aprs.c, from the main firmware's functions/aprs.c): the AX.25 UI frame of the channel's APRS
 // configuration (CPS), its position from the GPS or fixed, sent as AFSK by the radio task. The mode is the APRS
@@ -39,6 +41,15 @@
 
 void aprs_tick(void);   // the input task, each pass
 bool aprs_is_active(void); // beaconing on (SK1 + 1), not suspended
+
+typedef struct {
+    text_id_t state;
+    text_id_t mode; // TEXT_COUNT when there is no active mode
+    bool has_countdown;
+    uint32_t next_seconds;
+} aprs_channel_status_t;
+
+void aprs_get_channel_status(uint16_t number, const codeplug_channel_t *channel, aprs_channel_status_t *out);
 void aprs_toggle(void); // SK1 + 1: beaconing on / off (aprsBeaconingToggles())
 void aprs_send(void);   // SK1 + 3 or the menu's "send now": a beacon now, in any mode but OFF
 void aprs_after_ptt(void); // a transmission of the PTT ended (the PTT mode)

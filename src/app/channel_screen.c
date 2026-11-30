@@ -58,6 +58,7 @@
 #include "vfo_screen.h"
 #include "lock_screen.h"
 #include "radio.h"
+#include "aprs.h"
 #include "tx_screen.h"
 #include "sound.h"
 #include "dmr.h"
@@ -291,6 +292,11 @@ static const codeplug_channel_t *radio_channel(void)
 {
     compute_radio_channel();
     return has_channel ? &radio_ch : NULL;
+}
+
+static uint16_t radio_channel_number(void)
+{
+    return (uint16_t)channel_screen_channel;
 }
 
 void channel_screen_forget_changes(void)
@@ -923,7 +929,7 @@ static bool handle(const ui_event_t *ev)
                     ui_timer_start(SCAN_TICK_MS);
                 }
             }
-            return redraw;
+            return redraw || (!scan.active && has_channel && codeplug_mode_is_analog(channel.mode));
         }
         case UI_EVENT_DATA:
             if ((ev->what & UI_DATA_AUTOLOCK) && !lock_screen_is_keypad_locked()) {
@@ -949,6 +955,87 @@ static const char *power_text(void)
                : text(TEXT_RX_ONLY); // AM, USB, LSB; the aviation band
 }
 
+typedef struct {
+    char dbm[16];
+    char history[RADIO_RECENT_RX_COUNT][32];
+    char aprs[64];
+    char mode[48];
+} analog_panel_text_t;
+
+static void format_interval(char *out, size_t size, uint32_t seconds, bool show_seconds)
+{
+    if (seconds >= 86400) {
+        snprintf(out, size, "%lud", (unsigned long)(seconds / 86400));
+    } else if (seconds >= 3600) {
+        snprintf(out, size, "%luh", (unsigned long)(seconds / 3600));
+    } else if (seconds >= 60) {
+        if (show_seconds) {
+            snprintf(out, size, "%lum%02lu", (unsigned long)(seconds / 60), (unsigned long)(seconds % 60));
+        } else {
+            snprintf(out, size, "%lum", (unsigned long)(seconds / 60));
+        }
+    } else {
+        snprintf(out, size, "%lus", (unsigned long)seconds);
+    }
+}
+
+static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *labels)
+{
+    radio_analog_rx_t rx;
+    uint16_t number = radio_channel_number();
+
+    radio_get_analog_rx(number, radio_ch.rx_freq, &rx);
+    panel->rx_dbm = "-- dBm";
+    panel->rx_state_colour = THEME_COLOUR_TEXT_LABEL;
+    if (rx.available) {
+        snprintf(labels->dbm, sizeof(labels->dbm), "%d dBm", rx.dbm);
+        panel->rx_dbm = labels->dbm;
+        if (rx.audio) {
+            panel->rx_state = text(TEXT_RX_AUDIO_OPEN);
+            panel->rx_state_colour = THEME_COLOUR_RX;
+        } else if (rx.carrier) {
+            panel->rx_state = text((radio_ch.rx_tone & TONES_DCS) ? TEXT_RX_WAIT_DCS : TEXT_RX_WAIT_CTCSS);
+            panel->rx_state_colour = THEME_COLOUR_WARNING;
+        } else {
+            panel->rx_state = text(TEXT_RX_SQUELCH_CLOSED);
+        }
+    }
+    if (!extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS)) {
+        uint32_t now = systime_get_ms();
+
+        panel->rx_history[0] = "--";
+        for (uint8_t i = 0; i < rx.count; i++) {
+            const radio_rx_entry_t *entry = &rx.recent[i];
+            char age[12];
+            char duration[12];
+
+            format_interval(age, sizeof(age), (now - entry->ended_ms) / 1000, false);
+            format_interval(duration, sizeof(duration), entry->duration_ms / 1000 + (entry->duration_ms % 1000 != 0),
+                            false);
+            snprintf(labels->history[i], sizeof(labels->history[i]), "%s/%s/%d", age, duration, entry->peak_dbm);
+            panel->rx_history[i] = labels->history[i];
+        }
+    }
+    if (radio_ch.aprs_config_index) {
+        aprs_channel_status_t status;
+
+        aprs_get_channel_status(number, &radio_ch, &status);
+        snprintf(labels->aprs, sizeof(labels->aprs), "APRS %s", text(status.state));
+        panel->aprs_status = labels->aprs;
+        if (status.mode != TEXT_COUNT) {
+            panel->aprs_mode = text(status.mode);
+            if (status.has_countdown) {
+                char next[12];
+
+                format_interval(next, sizeof(next), status.next_seconds, true);
+                snprintf(labels->mode, sizeof(labels->mode), "%s %s", panel->aprs_mode, next);
+                panel->aprs_mode = labels->mode;
+            }
+        }
+    }
+    ui_timer_start(1000); // elapsed time of receptions and the next APRS beacon while the channel is idle
+}
+
 static void draw(void)
 {
     status_bar_data_t status = {0};
@@ -963,6 +1050,7 @@ static void draw(void)
     char cc_text[16];
     char detail[24];
     char squelch[24];
+    analog_panel_text_t analog;
     uint32_t now = systime_get_ms();
     dmr_call_t call;
     p25_call_t p25;
@@ -1117,6 +1205,9 @@ static void draw(void)
         snprintf(squelch, sizeof(squelch), "%d%%", (sql - SQUELCH_MIN) * SQUELCH_PERCENT_STEP);
         panel.line_right = squelch;
         panel.line_right_squelch = true;
+        if (has_channel && !scan.active) {
+            analog_panel(&panel, &analog);
+        }
     }
     if (reversed) { // on the right; DMR's timeslot and colour code there: in the middle
         if (bottom.right == NULL) {
@@ -1174,4 +1265,5 @@ const ui_screen_t channel_screen = {
     .handle = handle,
     .draw = draw,
     .channel = radio_channel,
+    .channel_number = radio_channel_number,
 };

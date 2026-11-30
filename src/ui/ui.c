@@ -239,7 +239,9 @@ void ui_tune(void)
             return;
         }
         if (channel != UI_CHANNEL_UNDER) {
-            radio_set_channel(channel);
+            uint16_t (*number)(void) = stack[i].screen->channel_number;
+
+            radio_set_channel_numbered(channel, (channel && number) ? number() : 0);
             return;
         }
     }

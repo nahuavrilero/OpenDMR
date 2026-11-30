@@ -363,14 +363,21 @@ void radio_start(void)
 
 void radio_set_channel(const codeplug_channel_t *new_channel)
 {
+    radio_set_channel_numbered(new_channel, 0);
+}
+
+void radio_set_channel_numbered(const codeplug_channel_t *new_channel, uint16_t number)
+{
     bool valid = (new_channel != NULL);
 
     taskENTER_CRITICAL();
-    if ((valid != rs.has_requested) || (valid && (memcmp(&rs.requested, new_channel, sizeof(rs.requested)) != 0))) {
+    if ((valid != rs.has_requested) ||
+        (valid && ((number != rs.requested_number) || (memcmp(&rs.requested, new_channel, sizeof(rs.requested)) != 0)))) {
         if (valid) {
             memcpy(&rs.requested, new_channel, sizeof(rs.requested));
         }
         rs.has_requested = valid;
+        rs.requested_number = valid ? number : 0;
         rs.channel_gen++;
         rs.has_new_channel = true;
     }
@@ -435,12 +442,20 @@ uint32_t radio_rx_frequency(void)
 
 bool radio_get_channel(codeplug_channel_t *out)
 {
+    return radio_get_channel_numbered(out, NULL);
+}
+
+bool radio_get_channel_numbered(codeplug_channel_t *out, uint16_t *number)
+{
     bool valid;
 
     taskENTER_CRITICAL();
     valid = rs.has_requested;
     if (valid) {
         memcpy(out, &rs.requested, sizeof(*out));
+    }
+    if (number != NULL) {
+        *number = rs.requested_number;
     }
     taskEXIT_CRITICAL();
     return valid;

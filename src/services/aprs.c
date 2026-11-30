@@ -37,6 +37,8 @@
  * keys and the PTT mode only ask (aprs_toggle(), aprs_send(), aprs_after_ptt()), the input task does the rest.
  */
 
+#include "FreeRTOS.h"
+#include "task.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -133,8 +135,34 @@ static struct {
     bool dmr_waiting;   // an LRRP report is with the radio task (the DMR engine)
     radio_request_t dmr_request; // ... its request (radio_result())
     bool dmr_ok;        // ... it went out
+    uint16_t request_channel; // codeplug channel that queued the beacon; 0 for satellite or VFO
+    uint8_t request_config;
     location_t sending; // the location of that frame
 } aprs = {.fixed_lat = NAN, .fixed_lon = NAN, .decay = DECAY_MULT_MIN};
+
+static struct {
+    uint16_t number;
+    uint8_t config;
+    text_id_t result;
+} beacon_results[8]; // latest attempts on named channels, newest first
+
+static void record_result(uint16_t number, uint8_t config, text_id_t result)
+{
+    if (number == 0) {
+        return;
+    }
+    int count = sizeof(beacon_results) / sizeof(beacon_results[0]);
+    int i = 0;
+
+    while ((i < count - 1) && (beacon_results[i].number != 0) &&
+           ((beacon_results[i].number != number) || (beacon_results[i].config != config))) {
+        i++;
+    }
+    memmove(&beacon_results[1], &beacon_results[0], i * sizeof(beacon_results[0]));
+    beacon_results[0].number = number;
+    beacon_results[0].config = config;
+    beacon_results[0].result = result;
+}
 
 static volatile bool toggle_asked = false;
 static volatile bool send_asked = false;
@@ -704,12 +732,13 @@ static bool send_beacon(bool forced)
     bool afsk_sent = false;
     bool dmr_sent = false;
     codeplug_channel_t channel;
+    uint16_t number;
     uint32_t frequency = 0;
     bool afsk_possible;
     uint16_t bits;
 
-    if (radio_is_scanning() || !radio_get_channel(&channel) || radio_is_transmitting() || hotspot_active() ||
-        (aprs.s.mode == MODE_OFF) || !aprs.enabled || aprs.waiting || aprs.dmr_waiting) {
+    if (radio_is_scanning() || !radio_get_channel_numbered(&channel, &number) || radio_is_transmitting() ||
+        hotspot_active() || (aprs.s.mode == MODE_OFF) || !aprs.enabled || aprs.waiting || aprs.dmr_waiting) {
         return false;
     }
     // A receive-only channel never beacons, and a channel opts in by naming an APRS configuration.
@@ -769,8 +798,11 @@ static bool send_beacon(bool forced)
     }
 
     if (!afsk_sent && !dmr_sent) {
+        record_result(number, channel.aprs_config_index, TEXT_NOTICE_NOT_SENT);
         return false;
     }
+    aprs.request_channel = number;
+    aprs.request_config = channel.aprs_config_index;
     aprs.waiting = afsk_sent;
     aprs.dmr_waiting = dmr_sent;
     aprs.dmr_ok = false; // until the radio task reports the outcome
@@ -891,6 +923,7 @@ static bool send_satellite_beacon(void)
     if (ok) {
         aprs.waiting = true;
         aprs.waiting_auto = false; // as a manual beacon: an error tone if it doesn't go out
+        aprs.request_channel = 0;
         aprs.sending = here;
         notice(TEXT_NOTICE_SENDING, UI_NOTICE_TX, NOTICE_SENDING_MS);
     }
@@ -966,6 +999,9 @@ static void sent(bool ok, bool busy)
 {
     aprs.waiting = false;
     aprs.dmr_waiting = false;
+    record_result(aprs.request_channel, aprs.request_config,
+                  ok ? TEXT_NOTICE_SENT : (busy ? TEXT_APRS_CHANNEL_BUSY : TEXT_NOTICE_NOT_SENT));
+    aprs.request_channel = 0;
     if (ok) {
         notice(TEXT_NOTICE_SENT, UI_NOTICE_OK, NOTICE_RESULT_MS);
     }
@@ -975,6 +1011,9 @@ static void sent(bool ok, bool busy)
             notice(busy ? TEXT_NOTICE_BUSY : TEXT_NOTICE_NOT_SENT, UI_NOTICE_ERROR, NOTICE_RESULT_MS);
         }
         return;
+    }
+    if (aprs.request_config != aprs.config_index) {
+        return; // the result belongs to the channel before the current beacon schedule
     }
     if (!ok) { // tried again at each check while the channel is busy: no notice each time
         aprs.trigger = true; // again at the next check (the main firmware's busy channel)
@@ -1096,6 +1135,55 @@ void aprs_tick(void)
 bool aprs_is_active(void)
 {
     return (aprs.s.mode != MODE_OFF) && aprs.enabled;
+}
+
+void aprs_get_channel_status(uint16_t number, const codeplug_channel_t *channel, aprs_channel_status_t *out)
+{
+    static const text_id_t modes[] = {TEXT_COUNT, TEXT_MANUAL, TEXT_PTT, TEXT_AUTO, TEXT_APRS_SMART};
+    uint8_t config = channel->aprs_config_index;
+
+    *out = (aprs_channel_status_t){.state = TEXT_NONE, .mode = TEXT_COUNT};
+    taskENTER_CRITICAL();
+    if (!aprs_is_active() || (aprs.s.mode >= sizeof(modes) / sizeof(modes[0]))) {
+        out->state = TEXT_OFF;
+    } else if (aprs.config_index != config) {
+        // The channel changed and the input task has not loaded its configuration yet.
+    } else if (!aprs.has_config) {
+        out->state = TEXT_APRS_NO_CONFIG;
+    } else if (channel->flag4 & FLAG4_RX_ONLY) {
+        out->state = TEXT_RX_ONLY;
+    } else if ((extra_options_aprs_via() == APRS_VIA_DMR) ||
+               ((channel->mode != CODEPLUG_MODE_FM) &&
+                ((aprs.s.mode == MODE_PTT) || (config_frequency(&aprs.config) == 0)))) {
+        out->state = TEXT_APRS_UNAVAILABLE;
+    } else {
+        out->mode = modes[aprs.s.mode];
+        if ((aprs.waiting || aprs.dmr_waiting) && (number == aprs.request_channel) && (config == aprs.request_config)) {
+            out->state = TEXT_NOTICE_SENDING;
+        } else if ((aprs.s.state & STATE_LOCATION_FROM_GPS) && !(gps_on() && gps_has_fix())) {
+            out->state = TEXT_UI_NO_FIX;
+        } else if (!(aprs.s.state & STATE_LOCATION_FROM_GPS) && !(aprs.config.flags & 0x02) &&
+                   isnan(aprs.fixed_lat) && (settings.location_lat == LOCATION_UNSET)) {
+            out->state = TEXT_APRS_NO_POSITION;
+        } else {
+            out->state = TEXT_APRS_READY;
+            for (unsigned i = 0; i < sizeof(beacon_results) / sizeof(beacon_results[0]); i++) {
+                if ((beacon_results[i].number == number) && (beacon_results[i].config == config)) {
+                    out->state = beacon_results[i].result;
+                    break;
+                }
+            }
+            if (aprs.s.mode == MODE_AUTO) {
+                int32_t left = (int32_t)(aprs.next_beacon_ms - systime_get_ms());
+
+                out->has_countdown = true;
+                if (aprs.next_beacon_running && !aprs.trigger && (left > 0)) {
+                    out->next_seconds = ((uint32_t)left + 999) / 1000;
+                }
+            }
+        }
+    }
+    taskEXIT_CRITICAL();
 }
 
 void aprs_toggle(void)

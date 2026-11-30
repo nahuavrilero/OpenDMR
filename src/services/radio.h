@@ -46,7 +46,9 @@ void radio_start(void); // the radio task
 
 // The channel to receive and transmit on (copied); the same channel again changes nothing. NULL: none (muted)
 void radio_set_channel(const codeplug_channel_t *channel);
+void radio_set_channel_numbered(const codeplug_channel_t *channel, uint16_t number); // 0: temporary channel
 bool radio_get_channel(codeplug_channel_t *channel); // the channel given; false: none
+bool radio_get_channel_numbered(codeplug_channel_t *channel, uint16_t *number);
 uint32_t radio_rx_frequency(void);                   // 0: no channel
 bool radio_channel_is_dmr(void);
 int radio_band_of(uint32_t frequency); // the band of the settings' squelch defaults: 0 VHF, 1 220 MHz, 2 UHF
@@ -109,6 +111,25 @@ typedef struct {
 radio_request_t radio_data_send(const radio_data_t *burst);
 
 /* Receiving */
+
+#define RADIO_RECENT_RX_COUNT 2
+
+typedef struct {
+    uint32_t ended_ms;
+    uint32_t duration_ms;
+    int16_t peak_dbm; // strongest RSSI sample while audio was open
+} radio_rx_entry_t;
+
+typedef struct {
+    radio_rx_entry_t recent[RADIO_RECENT_RX_COUNT]; // latest first, completed receptions on this channel
+    uint8_t count;
+    bool available;
+    bool carrier;
+    bool audio;
+    int16_t dbm;
+} radio_analog_rx_t;
+
+void radio_get_analog_rx(uint16_t number, uint32_t frequency, radio_analog_rx_t *out);
 
 bool radio_has_carrier(void);  // FM: a carrier (the noise squelch open)
 bool radio_audio_heard(void);  // a received signal plays (FM squelch and tone, or DMR audio)

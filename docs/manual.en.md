@@ -266,6 +266,14 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - The S meter's scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. The signal bars follow it: one from S1, all from
   S8. A quiet channel outdoors shows S0; indoors, the noise of computers and other electronics can light a unit or
   two.
+- On an analog memory channel in single watch, the line above the S meter shows RSSI in dBm and whether squelch
+  is closed, the receiver is waiting for the channel's CTCSS/DCS, or receive audio is open. The clock row shows up
+  to two completed receptions, newest first. Each entry shows time since it ended, how long audio was open, and
+  peak RSSI in dBm (for example, `23s/4s/-93`). The history is kept in RAM and follows the channel and RX frequency.
+  Hide recent callers also hides this row.
+- If the channel has an APRS configuration, the APRS line shows the current status or the result of the last
+  beacon attempt on that channel, along with the beaconing mode and, in Auto, the time until the next attempt.
+  `Sent` means the radio transmitted the beacon. Only an external receiver can confirm reception.
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
   - the caller's callsign, large (its DMR ID when not known);

@@ -486,4 +486,13 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_KEY_UNLOCK] = "Unlock",
     [TEXT_HIDE_FREQUENCY] = "Hide freq",
     [TEXT_ADD_TO_ZONE] = "Add to zone",
+    [TEXT_RX_AUDIO_OPEN] = "Audio open",
+    [TEXT_RX_WAIT_CTCSS] = "Wait CTCSS",
+    [TEXT_RX_WAIT_DCS] = "Wait DCS",
+    [TEXT_RX_SQUELCH_CLOSED] = "Squelch closed",
+    [TEXT_APRS_CHANNEL_BUSY] = "Busy",
+    [TEXT_APRS_NO_CONFIG] = "No config",
+    [TEXT_APRS_UNAVAILABLE] = "Unavailable",
+    [TEXT_APRS_NO_POSITION] = "No position",
+    [TEXT_APRS_READY] = "Ready",
 };
