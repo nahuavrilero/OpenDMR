@@ -550,6 +550,7 @@ static void reset(int config_index)
     aprs.decay = DECAY_MULT_MIN;
     location_invalidate(&aprs.current);
     location_invalidate(&aprs.previous);
+    aprs.has_fix = false;
     aprs.fixed_lat = NAN;
     aprs.fixed_lon = NAN;
     aprs.check_ms = systime_get_ms();
@@ -570,10 +571,55 @@ static bool position_valid(void)
     double lon;
 
     if (aprs.s.state & STATE_LOCATION_FROM_GPS) {
-        return aprs.has_fix; // the GPS's position, not the fixed one of the channel / settings
+        return gps_on() && gps_has_fix();
     }
     fixed_position(&lat, &lon);
     return !isnan(lat) && !isnan(lon);
+}
+
+// Both timed and on-demand beacons sample their configured source. GPS speed is optional.
+static bool refresh_position(void)
+{
+    double lat;
+    double lon;
+    uint32_t speed = 0;
+
+    if (aprs.s.state & STATE_LOCATION_FROM_GPS) {
+        gps_data_t g = {0};
+
+        if (gps_on()) {
+            gps_read(&g);
+        }
+        bool fix = g.fix && g.has_position;
+        if (!fix || !aprs.has_fix) {
+            location_invalidate(&aprs.previous);
+        }
+        aprs.has_fix = fix;
+        if (!fix) {
+            location_invalidate(&aprs.current);
+            return false;
+        }
+        lat = g.latitude / 10000.0;
+        lon = g.longitude / 10000.0;
+        speed = g.has_speed ? g.speed_ckn : 0;
+    } else {
+        aprs.has_fix = false;
+        fixed_position(&lat, &lon);
+        if (isnan(lat) || isnan(lon)) {
+            location_invalidate(&aprs.current);
+            location_invalidate(&aprs.previous);
+            aprs.fixed_lat = NAN;
+            aprs.fixed_lon = NAN;
+            return false;
+        }
+    }
+
+    aprs.current.time = systime_get_ms();
+    aprs.current.latitude = lat;
+    aprs.current.longitude = lon;
+    aprs.current.bearing = (speed > SPEED_MIN_CKN) ? bearing() : 0;
+    aprs.current.speed = (speed > GPS_SPEED_MIN_CKN) ? speed : 0;
+    return true;
 }
 
 // The frequency the beacon is sent on (OpenGD77's "Transmit frequency", the CPS's "Frec TX"), 10 Hz units; 0: not set.
@@ -674,7 +720,7 @@ static bool send_beacon(bool forced)
         ((int32_t)(systime_get_ms() - aprs.next_beacon_ms) < 0)) {
         return false; // not yet
     }
-    if (manual && !position_valid()) {
+    if (manual && !refresh_position()) {
         if (!forced) {
             sound_play(SOUND_ERROR); // "APRS?" / "Location?" of the main firmware
         }
@@ -784,14 +830,14 @@ static bool position_now(location_t *here)
     double lon;
 
     if ((aprs.s.state & STATE_LOCATION_FROM_GPS) && gps_on()) {
-        gps_data_t g;
+        int32_t latitude;
+        int32_t longitude;
 
-        gps_read(&g);
-        if (!(g.fix && g.has_position)) {
+        if (!gps_position(&latitude, &longitude)) {
             return false;
         }
-        lat = g.latitude / 10000.0;
-        lon = g.longitude / 10000.0;
+        lat = latitude / 10000.0;
+        lon = longitude / 10000.0;
     } else {
         fixed_position(&lat, &lon);
         if (isnan(lat)) {
@@ -950,53 +996,7 @@ static void sent(bool ok, bool busy)
 // aprsBeaconingTick(), each second
 static void check(void)
 {
-    bool from_gps = (aprs.s.state & STATE_LOCATION_FROM_GPS) != 0;
-    double lat;
-    double lon;
-    gps_data_t g;
-
-    fixed_position(&lat, &lon);
-    if (from_gps && gps_on()) {
-        gps_read(&g);
-    } else {
-        memset(&g, 0, sizeof(g));
-    }
-
-    bool gps_pvt = from_gps && g.fix && g.has_position && g.has_speed;
-    bool force = !from_gps || isnan(lat);
-
-    if (!(gps_pvt || force)) {
-        return;
-    }
-
-    bool fix = from_gps ? (g.fix && g.has_position) : true;
-    bool check_beaconing = from_gps ? (isnan(lat) ? true : fix) : true;
-
-    if (from_gps && ((!fix && location_valid(&aprs.previous)) || (fix && !aprs.has_fix))) {
-        location_invalidate(&aprs.previous);
-        aprs.has_fix = fix;
-    }
-    if (!check_beaconing) {
-        return;
-    }
-
-    aprs.current.time = systime_get_ms();
-    if (from_gps && fix) {
-        aprs.current.latitude = g.latitude / 10000.0;
-        aprs.current.longitude = g.longitude / 10000.0;
-        aprs.current.bearing = (g.speed_ckn > SPEED_MIN_CKN) ? bearing() : 0;
-        aprs.current.speed = (g.speed_ckn > GPS_SPEED_MIN_CKN) ? g.speed_ckn : 0;
-    } else {
-        aprs.current.latitude = lat;
-        aprs.current.longitude = lon;
-        aprs.current.bearing = 0;
-        aprs.current.speed = 0;
-    }
-    if (isnan(aprs.current.latitude)) { // no position at all
-        location_invalidate(&aprs.current);
-        location_invalidate(&aprs.previous);
-        aprs.fixed_lat = NAN;
-        aprs.fixed_lon = NAN;
+    if (!refresh_position()) {
         return;
     }
 

@@ -248,13 +248,14 @@ static void draw(void)
     int received;
 
     gps_read(&gps);
+    position = gps.fix && gps.has_position;
     received = satellites_received();
 
-    bar.state = (gps.fix ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE);
+    bar.state = (position ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE);
     bar.signal_bars = (int8_t)MIN(received, ICONS_SIGNAL_BARS);
     bar.item1 = "GPS";
     bar.item1_bold = true;
-    bar.item2 = (!on ? text(TEXT_OFF) : (gps.fix ? (gps.fix_3d ? "3D" : "2D") : text(TEXT_UI_NO_FIX)));
+    bar.item2 = (!on ? text(TEXT_OFF) : (position ? (gps.fix_3d ? "3D" : "2D") : text(TEXT_UI_NO_FIX)));
     status_bar_draw(&bar);
 
     gps_screen_draw_sky(SKY_CX, SKY_CY, SKY_R, true);
@@ -262,7 +263,6 @@ static void draw(void)
     draw_satellites(gps.beidou, gps.beidou_count, THEME_COLOUR_WARNING);
     draw_bars();
 
-    position = gps.fix && gps.has_position;
     if (position) {
         format_degrees(buffer, sizeof(buffer), gps.latitude, 'N', 'S');
     } else {
@@ -280,7 +280,7 @@ static void draw(void)
     }
     draw_info(WIDGET_MARGIN, INFO_Y + INFO_LINE, text(TEXT_UI_LONGITUDE), buffer);
 
-    if (gps.fix && gps.has_height) {
+    if (position && gps.has_height) {
         snprintf(buffer, sizeof(buffer), "%d m", gps.height_m);
     } else {
         snprintf(buffer, sizeof(buffer), "--");

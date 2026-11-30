@@ -512,6 +512,7 @@ with CPS".
 
 <img src="manual/en/gps.png" alt="GPS">
 
+The status bar shows a pin with a cross while GPS is on and searching, and a pin with a circle when it has a position fix.
 Sky plot (GPS blue, BeiDou orange, filled when used), signal bars of the satellites, latitude and longitude,
 satellites, altitude, UTC and local time. **The menu key switches the GPS on / off.** With a fix the clock is set from
 the GPS; APRS and the satellite screen can use the GPS location.
@@ -656,7 +657,8 @@ Once the stock sector is back (a backup written back, for example), it is used a
 
 - Mode: Off / Manual (SK1 + 3 sends one) / PTT (after each transmission) / Auto (on the interval, with decay) /
   Smart (SmartBeaconing);
-- Location: the fixed location of the channel's APRS configuration, or the GPS;
+- Location: the fixed location of the channel's APRS configuration, or the GPS. GPS beacons need a position fix.
+  Speed is optional.
 - Interval, Decay, Compress; for Smart: Slow / Fast Rate, Low / Hi Speed, Turn Angle / Slope / Time.
 - SK1 + 1 switches APRS on / off at any time. Beacons are sent as AFSK (1200 baud) in FM.
 - A bubble in the middle of the screen, over any screen, shows the beacon: a manual one (SK1 + 3, the menu's Send

@@ -102,10 +102,10 @@ void status_bar_draw(const status_bar_data_t *data)
                            theme_colour((low && !has_time) ? THEME_COLOUR_WARNING : (has_time ? text : label)));
     right -= font_text_width(&font_roboto17, buffer) + 8;
 
-    // the GPS on: its pin, dim while it searches, lit with a fix
+    // A different shape makes a missing fix visible on receive and transmit colours too.
     if (settings_valid() && (settings.gps >= GPS_MODE_ON)) {
-        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2, ICONS_LOCATION,
-                   (gps_has_fix() ? text : label));
+        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2,
+                   gps_has_fix() ? ICONS_LOCATION : ICONS_LOCATION_NO_FIX, text);
         right -= ICONS_WIDTH + 4;
     }
 
