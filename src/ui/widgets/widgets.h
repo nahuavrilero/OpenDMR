@@ -150,6 +150,7 @@ typedef struct {
     bool open;      // squelch open (audio): the reading in the receive colour
     int8_t s_units; // 0 to 9
     int8_t over_s9; // dB over S9, 0 to 60
+    uint8_t bar_height; // full-width segment height in pixels, zero for the default
 } s_meter_data_t;
 
 // s_units / over_s9 from the receiver's shown signal in dBm (radio_signal_dbm()): S1 at -121 dBm, 6 dB a unit, S9 at
@@ -157,7 +158,7 @@ typedef struct {
 void s_meter_set_signal(s_meter_data_t *data, int dbm);
 // The status bar's signal bars for the S meter: one from S1, all from S8
 int8_t s_meter_bars(const s_meter_data_t *data);
-// rows y .. y + (thin ? S_METER_THIN_HEIGHT : compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT) - 1
+// Starts at y, using the selected layout's height. Taller full-width segments extend it by their added height.
 void s_meter_draw(int32_t y, const s_meter_data_t *data);
 
 // ---- List: title bar, rows of an icon, a name and a value (menus, settings) ----

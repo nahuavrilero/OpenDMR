@@ -37,6 +37,7 @@
 // reading and segments on one line. The area is cleared when not active (transmitting).
 #define SEGMENTS        13
 #define GAP             3
+#define FULL_BAR        12
 #define COMPACT_READING 70 // width of the reading in the compact form
 #define THIN_BAR        7  // the thin form's segments: high, from the top of its line
 #define THIN_BAR_TOP    6  // (centred on the reading's capitals)
@@ -75,13 +76,15 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
     const int32_t width = FB_WIDTH - WIDGET_MARGIN - bar_x;
     const int32_t segment = (width - ((SEGMENTS - 1) * GAP)) / SEGMENTS;
     // compact: as high as the reading's capitals and digits beside it (roboto20: 14 rows from 5 below the top)
-    const int32_t bar_height = (data->thin ? THIN_BAR : (data->compact ? 14 : 12));
+    const int32_t full_bar_height = data->bar_height ? data->bar_height : FULL_BAR;
+    const int32_t bar_height = data->thin ? THIN_BAR : (data->compact ? 14 : full_bar_height);
+    const int32_t height = data->thin ? S_METER_THIN_HEIGHT
+                          : data->compact ? S_METER_COMPACT_HEIGHT
+                                          : S_METER_HEIGHT + full_bar_height - FULL_BAR;
     const int32_t bar_y = y + (data->thin ? THIN_BAR_TOP : (data->compact ? 5 : 30));
     char reading[12];
 
-    draw_fill_rect(0, y, FB_WIDTH,
-                   (data->thin ? S_METER_THIN_HEIGHT : (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT)),
-                   THEME_COLOUR_BACKGROUND);
+    draw_fill_rect(0, y, FB_WIDTH, height, THEME_COLOUR_BACKGROUND);
 
     if (!data->active) {
         return;
