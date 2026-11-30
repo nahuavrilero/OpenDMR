@@ -85,6 +85,57 @@ static keymap_binding_t alone(uint8_t key)
     return (keymap_binding_t){.key = key};
 }
 
+static void dual_watch_shortcut(void)
+{
+    static const uint8_t screens[] = {KEYMAP_SCREEN_CHANNEL, KEYMAP_SCREEN_VFO};
+    const keymap_binding_t chord = {.key = UI_KEY_6, .modifiers = UI_MODIFIER_SK1};
+
+    keymap_defaults();
+    for (size_t i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
+        ui_event_t side = {.type = UI_EVENT_KEY_PRESS, .key = UI_KEY_SK1, .modifiers = UI_MODIFIER_SK1};
+        ui_event_t digit = {.type = UI_EVENT_KEY_PRESS, .key = chord.key, .modifiers = chord.modifiers};
+        const uint8_t screen = screens[i];
+
+        (void)keymap_action(&side, screen);
+        CHECK(keymap_action(&digit, screen) == KEYMAP_DUAL_WATCH, "SK1 + 6 must toggle Dual Watch on screen %u", screen);
+        digit.type = UI_EVENT_KEY_REPEAT;
+        CHECK(keymap_action(&digit, screen) == KEYMAP_NONE, "holding SK1 + 6 must not repeat the toggle");
+        digit.type = UI_EVENT_KEY_RELEASE;
+        CHECK(keymap_action(&digit, screen) == KEYMAP_NONE, "releasing 6 must not toggle again");
+        side.type = UI_EVENT_KEY_RELEASE;
+        CHECK(keymap_action(&side, screen) == KEYMAP_NONE, "releasing SK1 after a chord must not turn on FM radio");
+    }
+
+    for (int occupied = 0; occupied <= 1; occupied++) {
+        uint32_t length;
+        const uint32_t old_version = 10;
+
+        flashsim_reset();
+        assert(flash_init());
+        keymap_defaults();
+        (void)keymap_set(KEYMAP_DUAL_WATCH, alone(UI_KEY_COUNT));
+        (void)keymap_set(KEYMAP_SCAN, alone(UI_KEY_SK2));
+        if (occupied) {
+            (void)keymap_set(KEYMAP_ZONE_UP, chord);
+        }
+        assert(keymap_save());
+        uint32_t address = custom_data_find(CUSTOM_DATA_TYPE_KEYMAP, &length);
+        assert(address && (length == KEYMAP_SIZE));
+        memcpy(flashsim_memory + FLASH_WINDOW_BASE + address, &old_version, sizeof(old_version));
+
+        restart();
+        const keymap_binding_t restored = keymap_binding(KEYMAP_DUAL_WATCH);
+        CHECK(restored.key == (occupied ? UI_KEY_COUNT : chord.key), "v10 migration: wrong Dual Watch key");
+        CHECK(restored.modifiers == (occupied ? 0 : chord.modifiers), "v10 migration: wrong Dual Watch modifiers");
+        CHECK(keymap_binding(KEYMAP_SCAN).key == UI_KEY_SK2, "v10 migration: custom Scan binding lost");
+        if (occupied) {
+            const keymap_binding_t zone = keymap_binding(KEYMAP_ZONE_UP);
+
+            CHECK((zone.key == chord.key) && (zone.modifiers == chord.modifiers), "v10 migration: SK1 + 6 was taken");
+        }
+    }
+}
+
 /* ---- the areas ---- */
 
 static uint32_t kept_end; // the blocks before this must read the same after a save
@@ -419,6 +470,7 @@ int main(void)
     restart();
     CHECK(press(UI_KEY_SK1) == KEYMAP_FM_RADIO, "nothing saved: SK1 isn't FM radio");
     CHECK(keymap_binding(KEYMAP_SCAN).key == UI_KEY_UP, "nothing saved: Scan up isn't on SK1 + Up");
+    dual_watch_shortcut();
 
     // The repair costs a sector write each, the break's own shared with the new block: 0x9000 - 0xF000
     fresh(&(start_t){"erases", blocks_then_zeros, false});

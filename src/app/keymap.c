@@ -39,9 +39,9 @@
 #include "custom_data.h"
 #include "keymap.h"
 
-#define KEYMAP_VERSION   10 // 2: KEYMAP_FM_RADIO, 3: KEYMAP_SCAN, 4: KEYMAP_SCAN_DOWN, 5: the APRS keys, 7: SK1 + 3,
+#define KEYMAP_VERSION   11 // 2: KEYMAP_FM_RADIO, 3: KEYMAP_SCAN, 4: KEYMAP_SCAN_DOWN, 5: the APRS keys, 7: SK1 + 3,
                             // 8: KEYMAP_LOCK, 9: KEYMAP_LOCK on SK1 held (SK2 held is a modifier: "Delete", "Close"),
-                            // 10: KEYMAP_LOCK on SK1 + #, KEYMAP_UNLOCK, no side key held alone
+                            // 10: KEYMAP_LOCK on SK1 + #, KEYMAP_UNLOCK, no side key held alone, 11: KEYMAP_DUAL_WATCH
 #define KEYMAP_SLOTS     32 // room for more actions: a block keeps its size
 #define SIDE_KEYS        (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)
 #define NO_KEY           {UI_KEY_COUNT, 0, 0, 0}
@@ -82,6 +82,7 @@ static const action_t actions[KEYMAP_ACTIONS] = {
     [KEYMAP_APRS_SEND] = {TEXT_KEY_APRS_SEND, BOTH, false, {UI_KEY_3, SK1, 0, 0}},
     [KEYMAP_LOCK] = {TEXT_KEY_LOCK, BOTH, false, {UI_KEY_HASH, SK1, 0, 0}},
     [KEYMAP_UNLOCK] = {TEXT_KEY_UNLOCK, KEYMAP_SCREEN_LOCKED, false, {UI_KEY_HASH, SK1, 0, 0}},
+    [KEYMAP_DUAL_WATCH] = {TEXT_DUAL_WATCH, BOTH, false, {UI_KEY_6, SK1, 0, 0}},
 };
 
 static struct {
@@ -91,6 +92,8 @@ static struct {
 
 static uint8_t press_modifiers[UI_KEY_COUNT]; // the side keys held when the key went down
 static bool side_combined[2];                 // SK1, SK2: another key was pressed while it was held
+
+static keymap_action_t find(uint8_t key, uint8_t modifiers, bool long_press, uint8_t screen);
 
 static bool is_side(uint8_t key)
 {
@@ -158,6 +161,15 @@ void keymap_load(void)
             }
         }
         (void)keymap_set(KEYMAP_UNLOCK, actions[KEYMAP_UNLOCK].binding); // was SK1 + *, fixed
+    }
+    if (stored.version < 11) {
+        // The new shortcut starts unassigned if the user already took its default keys.
+        const keymap_binding_t binding = actions[KEYMAP_DUAL_WATCH].binding;
+
+        stored.bindings[KEYMAP_DUAL_WATCH] = (keymap_binding_t)NO_KEY;
+        if (find(binding.key, binding.modifiers, false, BOTH) == KEYMAP_NONE) {
+            stored.bindings[KEYMAP_DUAL_WATCH] = binding;
+        }
     }
     stored.version = KEYMAP_VERSION;
 }

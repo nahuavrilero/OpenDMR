@@ -173,6 +173,13 @@ bool dual_watch_show(void)
     return true;
 }
 
+void dual_watch_toggle(void)
+{
+    dual_watch_set(!dual_watch_is_on());
+    // Turning off from under the Dual Watch screen lets keep() drop it.
+    (void)dual_watch_show();
+}
+
 static int16_t path_ref(int i)
 {
     int16_t ref = settings.dual_watch_path[i];
