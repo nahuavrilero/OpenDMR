@@ -3,8 +3,13 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-compiler="$repo/toolchain/csky-elf/bin/csky-elf-"
+compiler=${OPENDMR_CROSS:-"$repo/toolchain/csky-elf/bin/csky-elf-"}
 build_home=${OPENDMR_BUILD_DIR:-"$HOME/Work/OpenDMR-build"}
+p25_enabled=${P25:-1}
+if [[ "$p25_enabled" != 0 && "$p25_enabled" != 1 ]]; then
+    printf 'P25 debe ser 0 o 1\n' >&2
+    exit 1
+fi
 
 if [[ ! -f "$repo/src/Makefile" ]]; then
     printf 'No encontré el Makefile de OpenDMR en %s\n' "$repo" >&2
@@ -49,10 +54,13 @@ dependency() {
 
 vocoder=$(dependency vocoder c/ambe/ambe_enc.c)
 p25=$(dependency p25 c/p25/p25_fec.c)
+if [[ "$p25_enabled" == 0 ]]; then
+    revision="$revision-nop25"
+fi
 printf 'Compilando OpenDMR (%s) desde %s\n' "$revision" "$repo"
 make -s -C "$repo/src" -j4 \
     "BUILD=$staging/objects" "CROSS=$compiler" \
-    "VOCODER=$vocoder/c/ambe" "P25CORE=$p25/c"
+    "VOCODER=$vocoder/c/ambe" "P25CORE=$p25/c" "P25=$p25_enabled"
 
 output="$build_home/builds/$(date +%Y%m%d-%H%M%S)-$revision-${staging##*-}"
 mkdir -p -- "$build_home/builds" "$staging/images"

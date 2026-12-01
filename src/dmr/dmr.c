@@ -69,7 +69,9 @@
 static void RAM_CODE system_isr(void)
 {
     if (p25_phy_active()) {
+#ifndef OPENDMR_NO_P25
         p25_phy_isr();
+#endif
     } else if (trxGetMode() == RADIO_MODE_DIGITAL) {
         hrc7000SetInIRQHandler(true);
         hrc7000SysInterruptHandler();
@@ -95,7 +97,9 @@ static void RAM_CODE timeslot_rx_isr(void)
 
     timeslot_handled = false;
     if (p25_phy_active()) {
+#ifndef OPENDMR_NO_P25
         p25_phy_rx_slot_isr();
+#endif
     } else if ((trxGetMode() == RADIO_MODE_DIGITAL) && !handled &&
         ((slotState < DMR_STATE_TX_START_1) || (slotState == DMR_STATE_REPEATER_WAKE_3))) {
         hrc7000SetInIRQHandler(true);

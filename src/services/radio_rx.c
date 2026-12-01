@@ -404,11 +404,13 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         return;
     }
 
+#ifndef OPENDMR_NO_P25
     // P25: the modem back to DMR while the channel changes (p25_radio.c), started again below on a P25 channel
     if (rs.p25_running) {
         p25_radio_stop();
         rs.p25_running = false;
     }
+#endif
     if (rs.nxdn_running) {
         nxdn_radio_stop();
         rs.nxdn_running = false;
@@ -488,11 +490,13 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
             dmr_enter(&rs.channel);
             rs.dmr_running = true;
         }
+#ifndef OPENDMR_NO_P25
         // P25: the DMR engine set the modem up for 4FSK; the P25 receiver takes it over (physical layer receive)
         if (rs.channel.mode == CODEPLUG_MODE_P25) {
             p25_radio_start();
             rs.p25_running = true;
         }
+#endif
         // NXDN: the DMR engine stands aside too; the modem records the discriminator (FM) for the NXDN receiver
         if (rs.channel.mode == CODEPLUG_MODE_NXDN) {
             nxdn_radio_start();

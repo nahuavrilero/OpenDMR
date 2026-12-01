@@ -42,11 +42,18 @@
 #include "systime.h"
 #include "radio.h"
 #include "radio_hooks.h"
+#ifndef OPENDMR_NO_P25
 #include "imbe.h"
 #include "p25_frame.h"
+#endif
 #include "p25_phy.h"
 
 #define WORK_MODE_PHY_CONTINUOUS 0x02
+#define SYS_SOFT_RSTN            (volatile uint32_t *)(MODEM_REG_BASE + 0x0000)
+#define PHY_SOFT_RSTN            0x02
+static volatile bool active;
+
+#ifndef OPENDMR_NO_P25
 #define LAYER2_PHY_RECEIVE       0x40
 #define TXRX_PHY_RECEIVE         0x41
 #define TXRX_RESET               0x800000 // the receive timing reset (as hr_c7000.c's direct mode receive): the modem
@@ -55,23 +62,22 @@
 #define RX_RAM_INFO              0x30
 #define P25_SYNC_H               0x805575F5 // the frame sync 0x5575F5FF77FF, 24 bits a register (Open25-DM32)
 #define P25_SYNC_L               0x00FF77FF
-#define SYS_SOFT_RSTN            (volatile uint32_t *)(MODEM_REG_BASE + 0x0000)
-#define PHY_SOFT_RSTN            0x02
-
-p25_phy_block_t p25_phy_buf[P25_PHY_BLOCKS];
-volatile uint32_t p25_phy_count;
-
-static volatile bool active;
 static uint32_t limit;
 static p25_phy_block_cb stream_cb; // receiving into it (p25_phy_rx_start()), else capturing
-
-// the modem's playback while the physical layer receives (dmr_sound.c send()); tunable over the cable
-uint32_t p25_phy_work_mode = WORK_MODE_PHY_CONTINUOUS;
 
 // the registers changed, to put back
 static uint32_t saved_work_mode, saved_layer2, saved_txrx, saved_mask;
 static uint32_t saved_sync[4];
 static bool saved_p25_sync;
+#endif
+
+#if !defined(OPENDMR_NO_P25) || defined(OPENDMR_DEBUG)
+p25_phy_block_t p25_phy_buf[P25_PHY_BLOCKS];
+volatile uint32_t p25_phy_count;
+#endif
+
+// the modem's playback while the physical layer receives (dmr_sound.c send()); tunable over the cable
+uint32_t p25_phy_work_mode = WORK_MODE_PHY_CONTINUOUS;
 
 static volatile bool tx_active;
 static volatile bool tx_timed; // the send timer started by this transmission's reset: its interrupts taken
@@ -86,6 +92,7 @@ bool p25_phy_tx_active(void)
     return tx_active;
 }
 
+#ifndef OPENDMR_NO_P25
 static void restore(void)
 {
     *LAYER2_TXRX_CTRL = 0;
@@ -102,6 +109,7 @@ static void restore(void)
     stream_cb = NULL;
     active = false;
 }
+#endif
 
 // The physical layer soft reset (SYS_SOFT_RSTN bit 1 low, then high; only status registers change): its timing from
 // the start, as after power on
@@ -112,6 +120,7 @@ static void phy_soft_reset(void)
     *SYS_SOFT_RSTN = rst | PHY_SOFT_RSTN;
 }
 
+#ifndef OPENDMR_NO_P25
 // the registers saved, the physical layer receive on
 static void setup(bool p25_sync)
 {
@@ -166,6 +175,7 @@ int p25_phy_capture(int p25_sync, int blocks)
     setup(p25_sync != 0);
     return 0;
 }
+#endif
 
 /* ---- NXDN experiments: the HR_C7000's FM receive recording (nxdn/README.md) ----
    In FM mode (WORK_MODE bit 7) the modem keeps what it receives on its AF input (the FD6818's flat discriminator
@@ -175,6 +185,7 @@ int p25_phy_capture(int p25_sync, int blocks)
 #define NXDN_AF_RAM      ((const volatile uint8_t *)0x160004E0)
 #define NXDN_FM_ADDR_SW  (*(volatile uint32_t *)(MODEM_REG_BASE + 0x056C))
 #define NXDN_FM_BW       (*(volatile uint32_t *)(MODEM_REG_BASE + 0x0500))
+#if !defined(OPENDMR_NO_P25) || defined(OPENDMR_DEBUG)
 uint8_t nxdn_af_sw_log[64];
 volatile uint32_t nxdn_af_settle_ms = 600; // waited after the switch to FM before recording
 volatile uint32_t nxdn_af_rewrites; // how often WORK_MODE / FM_BANDWIDTH were found changed during the last capture
@@ -193,7 +204,9 @@ int nxdn_af_capture(int halves, uint32_t fm_bandwidth, int work_mode)
     if (halves > (int)sizeof(nxdn_af_sw_log)) {
         halves = sizeof(nxdn_af_sw_log);
     }
+#ifndef OPENDMR_NO_P25
     limit = 0;              // p25_phy_isr() records nothing meanwhile
+#endif
     p25_phy_count = 0;
     active = true;          // the DMR interrupt handlers stand aside
     uint32_t saved_wm = *WORK_MODE;
@@ -237,6 +250,7 @@ int nxdn_af_capture(int halves, uint32_t fm_bandwidth, int work_mode)
     p25_phy_count = (uint32_t)n;
     return n;
 }
+#endif
 
 /* The software receivers (afrx.c: NXDN, M17, DMR): the modem in FM, recording all the time, the DMR handlers standing
    aside as for the physical layer receive. FM_BANDWIDTH (afrec_start()): 0x1F (NXDN) the band-pass off (it cut the
@@ -289,9 +303,14 @@ bool afrec_start(uint32_t bw)
 
 void afrec_stop(void)
 {
-    if (!active || stream_cb) {
+    if (!active) {
         return;
     }
+#ifndef OPENDMR_NO_P25
+    if (stream_cb) {
+        return;
+    }
+#endif
     *WORK_MODE = nxdn_saved_wm;
     NXDN_FM_BW = nxdn_saved_bw;
     NXDN_FM_DEV = nxdn_saved_dev;
@@ -372,6 +391,7 @@ int afrec_read(int16_t out[256], bool *half_end)
     return n;
 }
 
+#ifndef OPENDMR_NO_P25
 void p25_phy_stop(void)
 {
     if (active && !stream_cb) {
@@ -432,6 +452,7 @@ void RAM_CODE p25_phy_rx_slot_isr(void)
         restore();
     }
 }
+#endif
 
 /* ---- physical layer transmit ----
 
@@ -646,6 +667,7 @@ void p25_phy_tx_end(void)
     p25_phy_tx_state = (p25_phy_tx_underrun >= TX_UNDERRUN_STOP) ? 4 : 3;
 }
 
+#ifndef OPENDMR_NO_P25
 /* ---- the transmit test (tools/debug/p25_phy.py txtest) ---- */
 
 static StaticTask_t tx_tcb;
@@ -792,3 +814,4 @@ int p25_phy_tx_test(int delay_ms, int ms, int write_mode)
     xTaskNotifyGive(tx_task);
     return 0;
 }
+#endif

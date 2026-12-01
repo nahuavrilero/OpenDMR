@@ -36,13 +36,17 @@
 #include "hw.h"
 #include "vocoder.h"
 #include "ambe.h"
+#ifndef OPENDMR_NO_P25
 #include "imbe.h"
+#endif
 #include "rx_capture.h"
 #include "systime.h"
 #include "p25_radio.h"
 
 extern uint8_t __vocoder_ram_start[], __vocoder_load_end[], __vocoder_ram_end[], __vocoder_flash_start[];
+#ifndef OPENDMR_NO_P25
 extern uint8_t __p25_ram_start[], __p25_load_end[], __p25_ram_end[], __p25_flash_start[];
+#endif
 extern uint8_t __m17_ram_start[], __m17_load_end[], __m17_ram_end[], __m17_flash_start[];
 
 // An overlay into its RAM: the code and tables from the flash, the variables cleared (ckcpu.ld: not in the image)
@@ -77,6 +81,7 @@ static ambe_encoder encoder __attribute__((section(".vocoder_bss")));
 static uint8_t decoder_ready __attribute__((section(".vocoder_bss")));
 static uint8_t encoder_ready __attribute__((section(".vocoder_bss")));
 
+#ifndef OPENDMR_NO_P25
 // The P25 encoder for the tests over the cable (imbe_enc_test, vocoder_bench 5): in the P25 overlay
 static imbe_encoder imbe_encoder_test __attribute__((section(".p25_bss")));
 uint8_t imbe_enc_ready __attribute__((section(".p25_bss"))); // 0: the next frame starts a fresh encoder
@@ -94,6 +99,7 @@ uint32_t imbe_enc_test(const int16_t *pcm, uint8_t *u88)
     }
     return (uint32_t)imbe_enc_frame(&imbe_encoder_test, pcm, u88);
 }
+#endif
 
 void vocoder_load(void)
 {
@@ -122,10 +128,14 @@ void overlay_use(int which)
         overlay_refused++;
         return;
     }
+#ifndef OPENDMR_NO_P25
     if (which == OVERLAY_P25) {
         overlay_load(__p25_ram_start, __p25_load_end, __p25_ram_end, __p25_flash_start);
         overlay = OVERLAY_P25;
-    } else if (which == OVERLAY_M17) {
+        return;
+    }
+#endif
+    if (which == OVERLAY_M17) {
         overlay_load(__m17_ram_start, __m17_load_end, __m17_ram_end, __m17_flash_start);
         overlay = OVERLAY_M17;
     } else if (which == OVERLAY_AMBE) {
@@ -223,11 +233,13 @@ uint32_t vocoder_bench(uint32_t what_n, const uint8_t *data)
                 vocoderEncodeFrame((const int16_t *)data + AMBE_N * (i % 4), out);
             }
         }
+#ifndef OPENDMR_NO_P25
     } else if (what == 5 && overlay == OVERLAY_P25) { // the P25 encoder; data: 4 frames of PCM
         uint8_t u[88];
         for (uint32_t i = 0; i < n; i++) {
             imbe_enc_test((const int16_t *)data + IMBE_N * (i % 4), u);
         }
+#endif
     } else {
         return 0xFFFFFFFF;
     }

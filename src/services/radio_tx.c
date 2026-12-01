@@ -303,6 +303,7 @@ static void tx_dmr_finished(void)
 }
 
 // P25 (p25_radio.c), NXDN (nxdn_radio.c), M17 (m17_radio.c) and YSF (ysf_radio.c): transmitting until the last data unit / frame is sent
+#ifndef OPENDMR_NO_P25
 static void tx_p25_start(void)
 {
     rs.is_transmitting = true;
@@ -314,6 +315,7 @@ static void tx_p25_stop(void)
 {
     p25_radio_transmit(false);
 }
+#endif
 
 static void tx_nxdn_start(void)
 {
@@ -381,7 +383,9 @@ static void tx_data_finished(void)
 
 static const tx_backend_t TX_FM = {is_fm, tx_fm_start, tx_fm_stop, never, nothing};
 static const tx_backend_t TX_DMR = {always, tx_dmr_start, tx_dmr_stop, dmr_is_transmitting, tx_dmr_finished};
+#ifndef OPENDMR_NO_P25
 static const tx_backend_t TX_P25 = {always, tx_p25_start, tx_p25_stop, p25_radio_transmitting, tx_digital_finished};
+#endif
 static const tx_backend_t TX_NXDN = {always, tx_nxdn_start, tx_nxdn_stop, nxdn_radio_transmitting, tx_digital_finished};
 static const tx_backend_t TX_M17 = {always, tx_m17_start, tx_m17_stop, m17_radio_transmitting, tx_digital_finished};
 static const tx_backend_t TX_YSF = {always, tx_ysf_start, tx_ysf_stop, ysf_radio_transmitting, tx_digital_finished};
@@ -407,7 +411,9 @@ const tx_backend_t *tx_backend_of(const codeplug_channel_t *c, bool valid)
     }
     switch (c->mode) {
         case CODEPLUG_MODE_DMR: return &TX_DMR;
+#ifndef OPENDMR_NO_P25
         case CODEPLUG_MODE_P25: return &TX_P25;
+#endif
         case CODEPLUG_MODE_NXDN: return &TX_NXDN;
         case CODEPLUG_MODE_M17: return &TX_M17;
         case CODEPLUG_MODE_YSF: return &TX_YSF;

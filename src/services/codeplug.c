@@ -450,7 +450,10 @@ uint8_t codeplug_mode_step(uint8_t mode, int direction)
     while ((at < MODE_ORDER) && (mode_order[at] != mode)) {
         at++;
     }
-    at = (at + ((direction < 0) ? (MODE_ORDER - 1) : 1)) % MODE_ORDER;
+    int step = (direction < 0) ? MODE_ORDER - 1 : 1;
+    do {
+        at = (at + step) % MODE_ORDER;
+    } while (!codeplug_mode_supported(mode_order[at]));
     return mode_order[at];
 }
 

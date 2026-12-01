@@ -369,7 +369,7 @@ void radio_set_channel(const codeplug_channel_t *new_channel)
 
 void radio_set_channel_numbered(const codeplug_channel_t *new_channel, uint16_t number)
 {
-    bool valid = (new_channel != NULL);
+    bool valid = (new_channel != NULL) && codeplug_mode_supported(new_channel->mode);
 
     taskENTER_CRITICAL();
     if ((valid != rs.has_requested) ||

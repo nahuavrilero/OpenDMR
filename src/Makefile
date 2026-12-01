@@ -14,18 +14,27 @@ OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump
 SIZE    := $(CROSS)size
 
-BUILD   := build
+P25     ?= 1
+BUILD   := $(if $(filter 0,$(P25)),build-nop25,build)
 TARGET  := $(BUILD)/opendmr
 
 CPU     := -mcpu=ck803s
 # Our AMBE+2 vocoder lives in the research tree (vocoder/c/ambe) and is built from there
 VOCODER := ../vocoder/c/ambe
-# P25 (p25-core, the p25/ submodule): its air interface and IMBE frame layer, built from there
+# YSF also uses the Golay code from p25-core.
 P25CORE := ../p25/c
-P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25CORE)/p25/p25_frame.c $(P25CORE)/imbe/imbe_frame.c \
-            $(P25CORE)/imbe/imbe_parms.c $(P25CORE)/imbe/imbe_dec.c $(P25CORE)/imbe/imbe_tables.c             $(P25CORE)/imbe/imbe_enc.c $(P25CORE)/imbe/imbe_ana.c $(P25CORE)/imbe/imbe_ana_tables.c
+ifeq ($(P25),1)
+P25_FRAME := $(P25CORE)/p25/p25_frame.c
+IMBE_CODEC := $(P25CORE)/imbe/imbe_parms.c $(P25CORE)/imbe/imbe_dec.c $(P25CORE)/imbe/imbe_tables.c \
+            $(P25CORE)/imbe/imbe_enc.c $(P25CORE)/imbe/imbe_ana.c $(P25CORE)/imbe/imbe_ana_tables.c
+else ifeq ($(P25),0)
+P25_FLAGS := -DOPENDMR_NO_P25
+else
+$(error P25 must be 0 or 1)
+endif
+P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25_FRAME) $(P25CORE)/imbe/imbe_frame.c $(IMBE_CODEC)
 INCDIRS := $(VOCODER) $(P25CORE)/p25 $(P25CORE)/imbe config hal drivers dmr graphics graphics/fonts ui ui/text ui/widgets services app freertos/include freertos/portable/CK803
-CFLAGS  := $(CPU) $(addprefix -I,$(INCDIRS)) -O2 -Wall -ffunction-sections -fdata-sections -MMD -MP
+CFLAGS  := $(CPU) $(addprefix -I,$(INCDIRS)) $(P25_FLAGS) -O2 -Wall -ffunction-sections -fdata-sections -MMD -MP
 # Debug: every received AMBE frame to the data flash (services/rx_capture.h, read with tools/debug/rx_capture.py):
 # make clean && make RX_CAPTURE=1. Off by default (9 KB of RAM, writes below the window)
 ifeq ($(RX_CAPTURE),1)
@@ -42,8 +51,11 @@ endif
 # default: their rings are 1 entry long and the functions only called over the cable are left out (some 26 KB of RAM)
 ifeq ($(DEBUG),1)
 CFLAGS  += -DOPENDMR_DEBUG -DC2DEC_PROFILE
-DEBUG_KEEP := -Wl,--undefined=vocoder_bench -Wl,--undefined=p25_phy_capture -Wl,--undefined=p25_phy_stop \
-              -Wl,--undefined=p25_phy_tx_test -Wl,--undefined=nxdn_af_capture -Wl,--undefined=imbe_enc_test
+DEBUG_KEEP := -Wl,--undefined=vocoder_bench -Wl,--undefined=nxdn_af_capture
+ifeq ($(P25),1)
+DEBUG_KEEP += -Wl,--undefined=p25_phy_capture -Wl,--undefined=p25_phy_stop \
+              -Wl,--undefined=p25_phy_tx_test -Wl,--undefined=imbe_enc_test
+endif
 endif
 LDFLAGS := $(CPU) -nostartfiles -Wl,--gc-sections -Wl,--undefined=serial_update_marker $(DEBUG_KEEP) \
            -Wl,-Map,$(TARGET).map -T ckcpu.ld
@@ -52,6 +64,9 @@ LIBS    := -lm -lc -lgcc
 # Layers, see docs/architecture.md
 SRCDIRS := startup freertos freertos/portable/CK803 hal drivers dmr graphics graphics/fonts graphics/themes ui ui/text ui/widgets services app
 C_SRCS  := $(foreach d,$(SRCDIRS),$(wildcard $(d)/*.c))
+ifeq ($(P25),0)
+C_SRCS  := $(filter-out services/p25_radio.c,$(C_SRCS))
+endif
 S_SRCS  := $(foreach d,$(SRCDIRS),$(wildcard $(d)/*.S))
 OBJS    := $(addprefix $(BUILD)/,$(C_SRCS:.c=.o) $(S_SRCS:.S=.o))            $(patsubst $(VOCODER)/%.c,$(BUILD)/vocoder/%.o,$(wildcard $(VOCODER)/*.c)) \
            $(patsubst $(P25CORE)/%.c,$(BUILD)/p25/%.o,$(P25_SRCS))
@@ -94,7 +109,7 @@ $(BUILD)/%.o: %.S
 # The firmware information shows the git version and the build time: built every time. cable_link.c embeds the same
 # version for the radio info the CPS reads, so it is built every time too (the flag changes with git, which make does
 # not see)
-GITVERSION := $(shell git rev-parse --short HEAD 2>/dev/null)
+GITVERSION := $(shell git rev-parse --short HEAD 2>/dev/null)$(if $(filter 0,$(P25)),-nop25)
 $(BUILD)/app/firmware_info.o $(BUILD)/services/cable_link.o $(BUILD)/services/debug_log.o: CFLAGS += $(if $(GITVERSION),-DGITVERSION=$(GITVERSION))
 $(BUILD)/app/firmware_info.o $(BUILD)/services/cable_link.o $(BUILD)/services/debug_log.o: FORCE
 

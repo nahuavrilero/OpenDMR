@@ -46,10 +46,41 @@ typedef struct {
     uint8_t lco;
 } p25_call_t;
 
+#define P25_LCO_UNIT 3 // the link control of a unit to unit call
+#ifdef OPENDMR_NO_P25
+static inline bool p25_radio_call(p25_call_t *out)
+{
+    (void)out;
+    return false;
+}
+
+static inline uint32_t p25_call_tg_or_pc(const p25_call_t *call)
+{
+    (void)call;
+    return 0;
+}
+
+static inline void p25_radio_set_target(uint16_t nac, uint16_t tgid)
+{
+    (void)nac;
+    (void)tgid;
+}
+
+static inline void p25_ev_log(uint16_t event, uint16_t arg)
+{
+    (void)event;
+    (void)arg;
+}
+
+static inline bool p25_radio_heard_within(uint32_t ms)
+{
+    (void)ms;
+    return false;
+}
+#else
 void p25_radio_start(void);
 void p25_radio_stop(void);
 bool p25_radio_call(p25_call_t *out); // the call now (false: none)
-#define P25_LCO_UNIT 3 // the link control of a unit to unit call
 // Its talk group, or LAST_HEARD_PC_FLAG << 24 | the called unit (a unit to unit call), as dmr_call_t.tg_or_pc
 uint32_t p25_call_tg_or_pc(const p25_call_t *call);
 // The PTT on a P25 channel: a transmission while on (the mic, IMBE, HDU / LDUs / TDU on the physical layer), back to
@@ -97,5 +128,6 @@ typedef struct {
 } p25_call_log_t;
 extern p25_call_log_t p25_call_log[P25_CALL_LOG];
 extern volatile uint32_t p25_call_log_head;
+#endif
 
 #endif
