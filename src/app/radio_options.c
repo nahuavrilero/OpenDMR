@@ -43,6 +43,7 @@
 #include "vfo_screen.h"
 #include "channel_screen.h"
 #include "sms_screen.h"
+#include "boot_screen.h"
 
 #define BAND_LIMITS_MODES     3 // off, on (the legacy bands), from the CPS
 #define CAPTURE_TIMEOUT_MIN   2 // s
@@ -138,9 +139,71 @@ static const ui_bit_t scan_on_boot = {
     .mask = SETTINGS_BIT_SCAN_ON_BOOT,
 };
 
-static const ui_bit_t boot_screen = {
+static const ui_bit_t boot_screen_enabled = {
     .word = &settings.bitfield_options,
     .mask = SETTINGS_BIT_BOOT_SCREEN,
+};
+
+// Tenths of a second, in the same order as the CPS's "Boot screen image" card.
+static const uint8_t boot_durations[] = {5, 10, 15, 18, 20, 25, 30, 40, 50, 75, 100};
+
+static int boot_duration_count(void)
+{
+    return sizeof(boot_durations) / sizeof(boot_durations[0]);
+}
+
+static void format_duration(unsigned tenths, char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%u.%u s", tenths / 10, tenths % 10);
+}
+
+static int boot_duration_current(void)
+{
+    uint8_t duration = boot_screen_duration();
+    int index = 0;
+
+    while (index + 1 < boot_duration_count() && boot_durations[index] < duration) {
+        index++;
+    }
+    return index;
+}
+
+static void boot_duration_name(int index, char *buffer, size_t size)
+{
+    format_duration(boot_durations[index], buffer, size);
+}
+
+static void boot_duration_pick(int index)
+{
+    if (!boot_screen_set_duration(boot_durations[index])) {
+        ui_notify(TEXT_BOOT_DURATION, TEXT_ERROR, UI_NOTICE_ERROR, 2500);
+        return;
+    }
+    ui_pop();
+}
+
+static const ui_pick_list_t boot_duration_list = {
+    .title = TEXT_BOOT_DURATION,
+    .icon = ICONS_COUNT,
+    .count = boot_duration_count,
+    .current = boot_duration_current,
+    .name = boot_duration_name,
+    .pick = boot_duration_pick,
+};
+
+static void boot_duration_format(char *buffer, size_t size)
+{
+    format_duration(boot_screen_duration(), buffer, size);
+}
+
+static void boot_duration_open(void)
+{
+    ui_push(&pick_list_screen, (void *)&boot_duration_list);
+}
+
+static const ui_custom_t boot_duration = {
+    .format = boot_duration_format,
+    .select = boot_duration_open,
 };
 
 /* Default squelch of the three bands, in percent */
@@ -313,7 +376,8 @@ static const ui_item_t radio_options_items[] = {
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
     {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &scan_mode, NULL},
     {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
-    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},
+    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen_enabled, NULL},
+    {TEXT_BOOT_DURATION, ICONS_COUNT, UI_ITEM_CUSTOM, &boot_duration, NULL},
     {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL},
     {TEXT_SQUELCH_220, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_220, NULL},
     {TEXT_SQUELCH_UHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_uhf, NULL},

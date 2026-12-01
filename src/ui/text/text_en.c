@@ -279,6 +279,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_TRACKBALL] = "Trackball",
     [TEXT_DMR_FORCE_DMO] = "Force DMO",
     [TEXT_BOOT_SCREEN] = "Boot screen",
+    [TEXT_BOOT_DURATION] = "Boot duration",
     [TEXT_UI_MIC] = "Mic",
     [TEXT_UI_WAKING_REPEATER] = "Waking repeater",
     [TEXT_UI_NO_REPEATER] = "No repeater",

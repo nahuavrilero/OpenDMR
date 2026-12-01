@@ -36,4 +36,7 @@ extern const ui_screen_t boot_screen;
 // Returns &boot_screen when the "Boot screen" radio option is enabled, or NULL otherwise
 const ui_screen_t *boot_screen_start(void);
 
+uint8_t boot_screen_duration(void); // tenths of a second
+bool boot_screen_set_duration(uint8_t tenths); // saved on confirmation in the radio's options
+
 #endif /* DM32_BOOT_SCREEN_H */

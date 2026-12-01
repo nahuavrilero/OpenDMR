@@ -43,10 +43,48 @@
 #include "ui.h"
 #include "boot_screen.h"
 
-#define BOOT_SPLASH_DISPLAY_MS 1800
+#define BOOT_DURATION_DEFAULT  18 // tenths of a second, when the block isn't set
+#define BOOT_DURATION_MIN      5
+#define BOOT_DURATION_MAX      100
+#define BOOT_DURATION_VERSION  1
 #define BOOT_PALETTE_COLORS    16
 #define BOOT_PALETTE_BYTES     (BOOT_PALETTE_COLORS * sizeof(uint16_t))
 #define BOOT_IMAGE_BLOCK_BYTES (BOOT_PALETTE_BYTES + FB_BYTES)
+
+static bool duration_valid(uint8_t tenths)
+{
+    return (tenths >= BOOT_DURATION_MIN) && (tenths <= BOOT_DURATION_MAX);
+}
+
+uint8_t boot_screen_duration(void)
+{
+    uint8_t data[2];
+
+    if (custom_data_read(CUSTOM_DATA_TYPE_BOOT_DURATION, data, sizeof(data)) &&
+        data[0] == BOOT_DURATION_VERSION && duration_valid(data[1])) {
+        return data[1];
+    }
+    return BOOT_DURATION_DEFAULT;
+}
+
+bool boot_screen_set_duration(uint8_t tenths)
+{
+    uint8_t stored[2];
+    const uint8_t data[] = {BOOT_DURATION_VERSION, tenths};
+
+    if (!duration_valid(tenths)) {
+        return false;
+    }
+    if (custom_data_read(CUSTOM_DATA_TYPE_BOOT_DURATION, stored, sizeof(stored))) {
+        if (stored[0] != BOOT_DURATION_VERSION) {
+            return false;
+        }
+        if (stored[1] == tenths) {
+            return true;
+        }
+    }
+    return custom_data_write(CUSTOM_DATA_TYPE_BOOT_DURATION, data, sizeof(data));
+}
 
 static bool has_custom_image(uint32_t *out_address)
 {
@@ -68,7 +106,7 @@ static bool has_custom_image(uint32_t *out_address)
 static void enter(void *arg)
 {
     (void)arg;
-    ui_timer_start(BOOT_SPLASH_DISPLAY_MS);
+    ui_timer_start(100u * boot_screen_duration());
 }
 
 static void leave(void)

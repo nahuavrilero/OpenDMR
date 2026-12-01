@@ -1,0 +1,348 @@
+diff --git i/js/app.js w/js/app.js
+index d8b1eef..31c6032 100644
+--- i/js/app.js
++++ w/js/app.js
+@@ -24,6 +24,7 @@ import {createFlasher} from './flasher.js';
+
+ const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
+ const FEATURE_ANALOG_PANEL = 0x8000; // OpenDMR cable_link.c
++const FEATURE_BOOT_DURATION = 0x4000;
+
+ let codeplug = new Codeplug();
+ let link = null;
+@@ -1164,6 +1165,10 @@ function bootImageCard() {
+         bootDither = v;
+         recomputeFromSource();
+     });
++    const durations = [...new Set([...BOOT.BOOT_DURATIONS, codeplug.bootDuration])].sort((a, b) => a - b);
++    const seconds = new Intl.NumberFormat(document.documentElement.lang, {maximumFractionDigits: 1});
++    const durationSelect = select(durations.map((n) => [n, seconds.format(n / 10) + ' s']),
++        codeplug.bootDuration, (v) => codeplug.setBootDuration(Number(v)));
+
+     refreshPreview();
+
+@@ -1173,6 +1178,7 @@ function bootImageCard() {
+         canvas,
+         el('div', {class: 'fields'},
+             field(t('bootImageFit'), fitSelect),
++            field(t('bootImageDuration'), durationSelect),
+             ditherCheck),
+         el('div', {class: 'id-sources', style: 'margin-top:8px'},
+             button(t('bootImageChoose'), 'open', () => fileInput.click(), 'primary'),
+@@ -3394,11 +3400,19 @@ async function speedBack() {
+ // The radio's regions as they are, our ranges replaced, the sectors that differ written; then the radio restarts
+ async function writeRadio() {
+     try {
+-        const analog = codeplug.analogPanel;
++        const edited = codeplug;
++        const analog = edited.analogPanel;
+         const panelChanges = analog.pending;
+         const panelVisible = analog.visible;
+-        if (panelChanges && !((await link.radioInfo()).features & FEATURE_ANALOG_PANEL)) {
+-            throw new Error(t('analogPanelUnsupported'));
++        const bootDuration = edited.bootDurationPending ? edited.bootDuration : null;
++        if (panelChanges || bootDuration !== null) {
++            const {features} = await link.radioInfo();
++            if (panelChanges && !(features & FEATURE_ANALOG_PANEL)) {
++                throw new Error(t('analogPanelUnsupported'));
++            }
++            if (bootDuration !== null && !(features & FEATURE_BOOT_DURATION)) {
++                throw new Error(t('bootDurationUnsupported'));
++            }
+         }
+         const noTle = () => codeplug.satellites.filter((s) => !s.tle1.trim() || !s.tle2.trim());
+         if (codeplug.satellites.length) { // the orbits as new as they get
+@@ -3416,7 +3430,7 @@ async function writeRadio() {
+                 return;
+             }
+         }
+-        if (!storeCodeplug({includeAnalogPanel: false})) {
++        if (!storeCodeplug({includeAnalogPanel: false, includeBootDuration: false})) {
+             status('');
+             return;
+         }
+@@ -3436,8 +3450,14 @@ async function writeRadio() {
+         for (const [a, b] of ranges) {
+             target.set(codeplug.img.subarray(a, b), a);
+         }
+-        if (panelChanges) {
+-            analog.storeIn(new Codeplug(target), panelChanges, panelVisible); // merge into the radio's current block
++        if (panelChanges || bootDuration !== null) {
++            const merged = new Codeplug(target);
++            if (panelChanges) {
++                analog.storeIn(merged, panelChanges, panelVisible);
++            }
++            if (bootDuration !== null) {
++                BOOT.storeBootDuration(merged, bootDuration);
++            }
+         }
+         // the text messages deleted: only where the radio still has the one read (it may have taken new ones over
+         // the oldest since)
+@@ -3456,26 +3476,31 @@ async function writeRadio() {
+             }
+         }
+         radioImage = onRadio;
+-        if (sectors.length === 0) {
+-            analog.written(panelChanges, panelVisible);
+-            await link.speedDown();
+-            await link.closeScreen();
+-            status(t('nothingToWrite'));
+-            return;
++        const changed = sectors.length > 0;
++        if (changed) {
++            status(t('writing'));
++            for (let i = 0; i < sectors.length; i++) {
++                const a = sectors[i] * L.SECTOR;
++                await link.writeSector(sectors[i], target.subarray(a, a + L.SECTOR));
++                progress(i + 1, sectors.length);
++            }
++            radioImage = target; // what the radio has now
++            codeplug.smsDeletes = [];
+         }
+-        status(t('writing'));
+-        for (let i = 0; i < sectors.length; i++) {
+-            const a = sectors[i] * L.SECTOR;
+-            await link.writeSector(sectors[i], target.subarray(a, a + L.SECTOR));
+-            progress(i + 1, sectors.length);
+-        }
+-        radioImage = target; // what the radio has now
+-        codeplug.smsDeletes = [];
+         await link.speedDown();
+-        await link.restart();
++        if (changed) {
++            await link.restart();
++        } else {
++            await link.closeScreen();
++        }
+         analog.written(panelChanges, panelVisible);
+-        status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
+-        toast(t('writeDone'));
++        edited.bootDurationWritten(bootDuration);
++        if (changed) {
++            status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
++            toast(t('writeDone'));
++        } else {
++            status(t('nothingToWrite'));
++        }
+     } catch (e) {
+         toast(t('error') + ': ' + e.message, 6000);
+         status(t('error'));
+@@ -3528,6 +3553,7 @@ async function openFile(file) {
+     }
+     codeplug = new Codeplug(data.slice(head.length));
+     codeplug.analogPanel.useSavedOptions();
++    codeplug.bootDurationPending = BOOT.readBootDuration(codeplug) !== null;
+     selectedChannel = null;
+     render();
+ }
+diff --git i/js/codeplug/boot_image.js w/js/codeplug/boot_image.js
+index bcfbd54..4baccd6 100644
+--- i/js/codeplug/boot_image.js
++++ w/js/codeplug/boot_image.js
+@@ -3,6 +3,8 @@
+ //   32 bytes palette (16 x uint16 LE, native BGR565 byte-swapped as panel_rgb888_to_native())
+ //   38400 bytes pixels (2 pixels per byte: high nibble = even x, low nibble = odd x)
+
++import {CUSTOM_DATA_END} from './layout.js';
++
+ export const BOOT_IMAGE_BLOCK_TYPE = 1;
+ export const BOOT_WIDTH = 240;
+ export const BOOT_HEIGHT = 320;
+@@ -11,6 +13,43 @@ export const BOOT_PALETTE_BYTES = BOOT_PALETTE_COLORS * 2; // 32
+ export const BOOT_PIXEL_BYTES = (BOOT_WIDTH * BOOT_HEIGHT) / 2; // 38400
+ export const BOOT_IMAGE_BLOCK_LENGTH = BOOT_PALETTE_BYTES + BOOT_PIXEL_BYTES; // 38432
+
++// A separate custom block keeps the existing splash image format compatible.
++export const BOOT_DURATION_TYPE = 0x4454000A;
++export const BOOT_DURATION_LENGTH = 2;
++export const BOOT_DURATION_DEFAULT = 18;
++export const BOOT_DURATIONS = [5, 10, 15, 18, 20, 25, 30, 40, 50, 75, 100];
++
++export function validBootDuration(tenths) {
++    return Number.isInteger(tenths) && tenths >= BOOT_DURATIONS[0] && tenths <= BOOT_DURATIONS.at(-1);
++}
++
++function supportedDurationBlock(block, img) {
++    return block.length === BOOT_DURATION_LENGTH && block.data + block.length <= CUSTOM_DATA_END && img[block.data] === 1;
++}
++
++export function readBootDuration(codeplug) {
++    const block = codeplug.findCustomBlock(BOOT_DURATION_TYPE);
++    if (!block || !supportedDurationBlock(block, codeplug.img)) {
++        return null;
++    }
++    const tenths = codeplug.img[block.data + 1];
++    return validBootDuration(tenths) ? tenths : null;
++}
++
++export function storeBootDuration(codeplug, tenths) {
++    if (!validBootDuration(tenths)) {
++        throw new RangeError('Invalid boot screen duration');
++    }
++    const block = codeplug.findCustomBlock(BOOT_DURATION_TYPE);
++    if (block && !supportedDurationBlock(block, codeplug.img)) {
++        throw new Error('Unsupported boot screen duration block');
++    }
++    if (!block && codeplug.customDataDamage() >= 0) {
++        throw new Error('The boot screen duration cannot be added to damaged custom data');
++    }
++    codeplug.storeCustomBlock(BOOT_DURATION_TYPE, Uint8Array.of(1, tenths), 'boot screen duration');
++}
++
+ export function rgbToNativeBgr565(r, g, b) {
+     const bgr565 = ((r & 0xF8) >> 3) | ((g & 0xFC) << 3) | ((b & 0xF8) << 8);
+     return ((bgr565 & 0xFF) << 8) | ((bgr565 >> 8) & 0xFF);
+diff --git i/js/codeplug/codeplug.js w/js/codeplug/codeplug.js
+index c4afe80..dbd9776 100644
+--- i/js/codeplug/codeplug.js
++++ w/js/codeplug/codeplug.js
+@@ -300,6 +300,9 @@ export class Codeplug {
+         this.bootImage = BOOT.isValidBootImageBlock(bootBytes) ? bootBytes : null;
+         this.hadBootImageBlock = !!bootBlock;
+         this.bootImageDirty = false;
++        this.bootDuration = BOOT.readBootDuration(this) ?? BOOT.BOOT_DURATION_DEFAULT;
++        this.bootDurationDirty = false;   // to serialize into a codeplug file
++        this.bootDurationPending = false; // to merge into the live radio's image
+         const nxdnBlock = this.findCustomBlock(NXDN_ID_BLOCK_TYPE);
+         this.nxdnIdRead = (nxdnBlock && nxdnBlock.length === NXDN_ID_BLOCK_LENGTH && img[nxdnBlock.data] === 1) ?
+             (img[nxdnBlock.data + 2] | (img[nxdnBlock.data + 3] << 8)) : 0;
+@@ -650,8 +653,22 @@ export class Codeplug {
+         this.storeCustomBlock(LOCKOUT_BLOCK_TYPE, bytes, 'scan lockouts');
+     }
+
++    setBootDuration(tenths) {
++        if (BOOT.validBootDuration(tenths) && tenths !== this.bootDuration) {
++            this.bootDuration = tenths;
++            this.bootDurationDirty = true;
++            this.bootDurationPending = true;
++        }
++    }
++
++    bootDurationWritten(tenths) {
++        if (this.bootDuration === tenths) {
++            this.bootDurationPending = false;
++        }
++    }
++
+     // The custom data blocks store() is about to write: {type, length} (the same conditions as there)
+-    pendingCustomBlocks(includeAnalogPanel) {
++    pendingCustomBlocks(includeAnalogPanel, includeBootDuration) {
+         const out = [];
+         if (includeAnalogPanel && this.analogPanel.fileChanges) {
+             out.push({type: ANALOG_PANEL_TYPE, length: ANALOG_PANEL_LENGTH});
+@@ -668,6 +685,9 @@ export class Codeplug {
+         if (this.bootImageDirty && (this.bootImage || this.hadBootImageBlock)) {
+             out.push({type: BOOT.BOOT_IMAGE_BLOCK_TYPE, length: this.bootImage?.length ?? BOOT.BOOT_IMAGE_BLOCK_LENGTH});
+         }
++        if (includeBootDuration && this.bootDurationDirty) {
++            out.push({type: BOOT.BOOT_DURATION_TYPE, length: BOOT.BOOT_DURATION_LENGTH});
++        }
+         if (this.general.nxdnId !== this.nxdnIdRead) {
+             out.push({type: NXDN_ID_BLOCK_TYPE, length: NXDN_ID_BLOCK_LENGTH});
+         }
+@@ -679,10 +699,11 @@ export class Codeplug {
+
+     // The records back into the image. CustomDataDamaged (nothing changed yet) when a block needs a new place and the
+     // custom data's chain is broken: repairCustomData() with the user's consent, then store() again
+-    store({includeAnalogPanel = true} = {}) {
++    store({includeAnalogPanel = true, includeBootDuration = true} = {}) {
+         const img = this.img;
+         const bad = this.customRepair ? -1 : this.customDataDamage();
+-        if (bad >= 0 && this.pendingCustomBlocks(includeAnalogPanel).some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
++        if (bad >= 0 && this.pendingCustomBlocks(includeAnalogPanel, includeBootDuration)
++            .some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
+             throw new CustomDataDamaged(bad);
+         }
+         this.customRanges = this.customRepair ? [this.customRepair] : [];
+@@ -712,6 +733,10 @@ export class Codeplug {
+             }
+             this.bootImageDirty = false;
+         }
++        if (includeBootDuration && this.bootDurationDirty) {
++            BOOT.storeBootDuration(this, this.bootDuration);
++            this.bootDurationDirty = false;
++        }
+         if (this.general.nxdnId !== this.nxdnIdRead) { // no block made for "not set" unless one was there
+             const id = this.general.nxdnId;
+             this.storeCustomBlock(NXDN_ID_BLOCK_TYPE, new Uint8Array([1, 0, id & 0xFF, (id >> 8) & 0xFF]), 'NXDN ID');
+diff --git i/js/i18n.js w/js/i18n.js
+index 387c93f..9559906 100644
+--- i/js/i18n.js
++++ w/js/i18n.js
+@@ -774,6 +774,11 @@ const TEXTS = {
+     themePreviewNote: ['电台截下来的屏幕，按这个主题上色；文字边缘个别像素可能和实机略有不同。', 'Screens captured from the radio, in this theme\'s colours; a few pixels at the edges of the text may differ slightly.',
+         'Pantallas capturadas de la radio, con los colores de este tema; algunos píxeles en los bordes del texto pueden diferir un poco.'],
+     // Boot splash image
++    bootImageDuration: ['显示时长', 'Display time', 'Tiempo en pantalla'],
++    bootDurationUnsupported: [
++        '要写入开机画面显示时长，请先更新到支持此功能的 OpenDMR 固件。',
++        'Update to an OpenDMR firmware that supports the boot screen duration before writing it.',
++        'Actualizá a un firmware OpenDMR compatible con el tiempo de la imagen de inicio antes de escribirlo.'],
+     bootImageTitle: ['开机画面', 'Boot screen image',
+         'Imagen de inicio'],
+     bootImageIntro: ['选择图片自动转换为 240 × 320（16 色）开机画面。需开启「电台设置 → 开机画面」。', 'Choose an image to convert to a 240 × 320 (16-colour) boot splash screen. Requires "Boot screen" enabled in Radio settings.',
+diff --git i/tools/web/tests/test-boot-duration.mjs w/tools/web/tests/test-boot-duration.mjs
+new file mode 100644
+index 0000000..89d6094
+--- /dev/null
++++ w/tools/web/tests/test-boot-duration.mjs
+@@ -0,0 +1,59 @@
++import assert from 'node:assert/strict';
++import {Codeplug} from '../../../js/codeplug/codeplug.js';
++import * as BOOT from '../../../js/codeplug/boot_image.js';
++import {RadioLink} from '../../../js/radio/link.js';
++
++const cp = new Codeplug();
++assert.equal(cp.bootDuration, 18);
++cp.store();
++assert.equal(BOOT.readBootDuration(cp), null);
++cp.setBootDuration(4);
++cp.setBootDuration(101);
++assert.equal(cp.bootDurationPending, false);
++
++const image = new Uint8Array(BOOT.BOOT_IMAGE_BLOCK_LENGTH).fill(0x2A);
++cp.bootImage = image;
++cp.bootImageDirty = true;
++cp.setBootDuration(75);
++cp.store({includeBootDuration: false});
++assert.equal(BOOT.readBootDuration(cp), null);
++assert.equal(cp.bootDurationPending, true);
++cp.store();
++assert.equal(BOOT.readBootDuration(cp), 75);
++assert.equal(new Codeplug(cp.img.slice()).bootDuration, 75);
++assert.deepEqual(new Codeplug(cp.img.slice()).bootImage, image);
++
++const radio = new Codeplug();
++const KEYMAP_TYPE = 0x44540002;
++radio.storeCustomBlock(KEYMAP_TYPE, new Uint8Array(132).fill(11), 'key map');
++radio.storeCustomBlock(BOOT.BOOT_IMAGE_BLOCK_TYPE, new Uint8Array(image.length).fill(0x7C), 'boot image');
++const before = radio.img.slice();
++BOOT.storeBootDuration(radio, 75);
++const {at, data} = radio.findCustomBlock(BOOT.BOOT_DURATION_TYPE);
++assert.deepEqual(radio.img.subarray(0, at), before.subarray(0, at));
++assert.deepEqual([...radio.img.subarray(data, data + 2)], [1, 75]);
++BOOT.storeBootDuration(radio, 18);
++assert.equal(new Codeplug(radio.img).bootDuration, 18);
++assert.equal(radio.findCustomBlock(BOOT.BOOT_DURATION_TYPE).at, at);
++radio.img[data + 1] = 255;
++assert.equal(new Codeplug(radio.img).bootDuration, 18);
++radio.img[data] = 2;
++assert.throws(() => BOOT.storeBootDuration(radio, 20), /Unsupported/);
++assert.equal(radio.img[data], 2);
++
++cp.setBootDuration(100);
++cp.bootDurationWritten(75);
++assert.equal(cp.bootDurationPending, true);
++cp.bootDurationWritten(100);
++assert.equal(cp.bootDurationPending, false);
++cp.store();
++assert.equal(BOOT.readBootDuration(cp), 100);
++
++for (const length of [44, 46]) {
++    const reply = new Uint8Array(length);
++    reply[0] = 3;
++    if (length > 44) reply[45] = 0xC0;
++    const {features} = await RadioLink.prototype.radioInfo.call({read: async () => reply});
++    assert.equal(features & 0x4000, length > 44 ? 0x4000 : 0);
++}
++console.log('Boot duration defaults, limits, file round trip, live merge, future blocks and capability passed');
