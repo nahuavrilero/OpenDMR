@@ -11,6 +11,7 @@ import wave
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parents[1] / 'src/services'
+SRC = SERVICES.parent
 RATE = 8000
 FLAG = [0, 1, 1, 1, 1, 1, 1, 0]
 
@@ -100,8 +101,39 @@ def test_format(decoder):
     assert format_line(b'>301957zBuen dia') == 'S57LN: Buen dia'
     assert format_line(b'!BAD/XYZ') == 'S57LN: !BAD/XYZ'
     assert format_line(b'!!raw\xff') == 'S57LN: !!raw?'
+    accented = '¡Córdoba, Peñón y pingüinos a 20 °C!'
+    for encoding in ('utf-8', 'latin-1', 'cp1252'):
+        assert format_line(b'>' + accented.encode(encoding)) == f'S57LN: {accented}'
+    assert format_line(':LU1ABC   :¿Dónde está?'.encode('latin-1')) == 'S57LN>LU1ABC: ¿Dónde está?'
+    assert format_line(b'!4603.63N/01431.26E>' + 'Peñón'.encode('latin-1')) == 'S57LN: Peñón | 4603.63N 01431.26E'
+    typographic = '“Señal” — 20\u00a0°C… ’ € • Œ'
+    for encoding in ('utf-8', 'cp1252'):
+        assert format_line(b'>' + typographic.encode(encoding)) == 'S57LN: "Señal" - 20 °C... \' EUR * Œ'
+    assert format_line(b'>Co\xcc\x81rdoba, Nin\xcc\x83o, Pingu\xcc\x88ino') == 'S57LN: Córdoba, Niño, Pingüino'
+    assert format_line('>Città · Žilina · 東京 · 📡'.encode()) == 'S57LN: Città · Žilina · 東京 · 📡'
+    assert format_line(b'>L\x00R\r\nX\x81') == 'S57LN: L?R  X?'
+    assert format_line(b'>C\xc3\xb3rdoba y Pe\xf1a') == 'S57LN: Córdoba y Peña'
+    # Truncated, overlong, surrogate and out-of-range UTF-8 cannot leak invalid output.
+    for malformed in (b'\xe2\x82', b'\xc0\xaf', b'\xed\xa0\x80', b'\xf4\x90\x80\x80'):
+        assert format_line(b'!!' + malformed) == 'S57LN: !!' + '?' * len(malformed)
+        assert format_line(b'>' + malformed).startswith('S57LN: ')
     long_line = format_line(b':LU1ABC   :' + ('á' * 122).encode())
     assert long_line.endswith('á') and len(long_line.encode()) <= 267
+    # The legacy text may grow when encoded for display. Keep the last glyph whole.
+    assert format_line(b'>' + b'\xe1' * 255) == 'S57LN: ' + 'á' * 130
+    assert format_line(b':LU1ABC   :' + b'\xe1' * 122 + b'A' * 8 + b'\x85') == 'S57LN>LU1ABC: ' + 'á' * 122 + 'A' * 8
+
+
+def test_history(temp):
+    # The history runs unchanged with the radio's hardware dependencies replaced on the host.
+    (temp / 'FreeRTOS.h').touch()
+    (temp / 'task.h').write_text('#define taskENTER_CRITICAL() ((void)0)\n#define taskEXIT_CRITICAL() ((void)0)\n')
+    program = temp / 'aprs-history'
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', '-I', str(temp),
+                    '-I', str(SERVICES), '-I', str(SRC / 'dmr'), '-I', str(SRC / 'ui'), '-I', str(SRC / 'ui/text'),
+                    str(SERVICES / 'aprs_rx.c'), str(SERVICES / 'aprs_format.c'), str(HERE / 'test_history.c'),
+                    '-o', str(program)], check=True)
+    subprocess.run([program], check=True)
 
 
 def main():
@@ -141,8 +173,10 @@ def main():
         assert not decode(modulate(frame_bits(payload, control=0)))
         assert not decode(modulate(bits), reset_at=8192)
         test_format(decoder)
+        test_history(Path(temp))
         print('Valid WAV and maximum-length APRS frames decoded. Invalid and interrupted frames rejected.')
-        print('Position, Mic-E, message and status formatted. UTF-8 and unknown payloads checked.')
+        print('Position, Mic-E, message and status formatted. UTF-8, Latin-1, Windows-1252 and truncation checked.')
+        print('APRS history deduplication, SSIDs, eviction and channel selection checked.')
 
 
 if __name__ == '__main__':

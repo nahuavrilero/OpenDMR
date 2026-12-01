@@ -706,7 +706,7 @@ static void outbox_open(void)
     ui_push(&box_screen, (void *)(uintptr_t)SMS_OUTBOX);
 }
 
-// Snapshot the list labels and sequence numbers so new packets cannot change the selected message.
+// Snapshot the list so new packets cannot change the selected station.
 static aprs_rx_summary_t aprs_messages[APRS_RX_HISTORY_SIZE];
 static int aprs_messages_count;
 
@@ -728,12 +728,11 @@ static void aprs_age(int index, char *buffer, size_t size)
 static void aprs_pick(int index)
 {
     const aprs_rx_summary_t *message = &aprs_messages[index];
-    if (aprs_rx_message(message->sequence, msg.text)) {
+    if (aprs_rx_message(message->source, msg.text, &aprs_read_ms)) {
         snprintf(msg.peer, sizeof(msg.peer), "%s", message->source);
-        aprs_read_ms = message->received_ms;
         ui_push(&read_screen, (void *)(uintptr_t)((READ_APRS << 8) + 1));
     } else {
-        // This packet has been overwritten since opening the list.
+        // This station has fallen out of the history since opening the list.
         aprs_messages_count = aprs_rx_history(aprs_messages);
         *ui_state() = 0;
         ui_redraw();

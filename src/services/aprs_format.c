@@ -95,22 +95,136 @@ static bool timestamp(const uint8_t *p)
     return p[6] == 'z' || p[6] == '/' || p[6] == 'h';
 }
 
-static void append_payload(char text[APRS_RX_TEXT_SIZE], unsigned used, const uint8_t *payload, unsigned length)
+// Read a complete UTF-8 scalar from a length-delimited AX.25 information field.
+static unsigned read_utf8(const uint8_t *p, unsigned length, uint32_t *code)
 {
-    for (unsigned i = 0; i < length && used < APRS_RX_TEXT_SIZE - 1; i++) {
-        uint8_t c = payload[i];
-
-        // Latin-1 letters in UTF-8 include the accented characters in the radio's built-in font.
-        if (i + 1 < length && ((c == 0xC2 && payload[i + 1] >= 0xA0 && payload[i + 1] <= 0xBF) ||
-                               (c == 0xC3 && payload[i + 1] >= 0x80 && payload[i + 1] <= 0xBF))) {
-            if (used + 2 >= APRS_RX_TEXT_SIZE) {
-                break;
-            }
-            text[used++] = (char)c;
-            text[used++] = (char)payload[++i];
-        } else {
-            text[used++] = (c >= 32 && c <= 126) ? (char)c : ((c == '\t' || c == '\r' || c == '\n') ? ' ' : '?');
+    uint32_t c = p[0];
+    if (c < 0x80) {
+        *code = c;
+        return 1;
+    }
+    if (c < 0xC2 || c > 0xF4) {
+        return 0;
+    }
+    unsigned size = (c < 0xE0) ? 2 : (c < 0xF0) ? 3 : 4;
+    if (size > length) {
+        return 0;
+    }
+    // Lead octets and the first continuation exclude overlong forms, surrogates and values above U+10FFFF.
+    if ((c == 0xE0 && p[1] < 0xA0) || (c == 0xED && p[1] > 0x9F) ||
+        (c == 0xF0 && p[1] < 0x90) || (c == 0xF4 && p[1] > 0x8F)) {
+        return 0;
+    }
+    c &= 0x7F >> size;
+    for (unsigned i = 1; i < size; i++) {
+        if ((p[i] & 0xC0) != 0x80) {
+            return 0;
         }
+        c = (c << 6) | (p[i] & 0x3F);
+    }
+    *code = c;
+    return size;
+}
+
+static uint32_t western_code(uint8_t c)
+{
+    // Windows-1252 has printable characters in Latin-1's C1 control range.
+    static const uint16_t c1[] = {
+        0x20AC, '?',    0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, '?',    0x017D, '?',
+        '?',    0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, '?',    0x017E, 0x0178,
+    };
+    return c < 0xA0 ? c1[c - 0x80] : c;
+}
+
+static uint32_t compose_accent(uint32_t c, uint8_t mark)
+{
+    // Accents used in Spanish and Portuguese, when a sender uses combining characters.
+    static const struct {
+        uint8_t base, mark, upper;
+    } accents[] = {
+        {'a', 0x80, 0xC0},                     // grave
+        {'a', 0x81, 0xC1}, {'e', 0x81, 0xC9}, {'i', 0x81, 0xCD},
+        {'o', 0x81, 0xD3}, {'u', 0x81, 0xDA}, // acute
+        {'a', 0x82, 0xC2}, {'e', 0x82, 0xCA}, {'o', 0x82, 0xD4}, // circumflex
+        {'a', 0x83, 0xC3}, {'n', 0x83, 0xD1}, {'o', 0x83, 0xD5}, // tilde
+        {'u', 0x88, 0xDC},                     // diaeresis
+        {'c', 0xA7, 0xC7},                     // cedilla
+    };
+    for (unsigned i = 0; i < sizeof(accents) / sizeof(accents[0]); i++) {
+        if (accents[i].base == (c | 0x20) && accents[i].mark == mark) {
+            return accents[i].upper + (c >= 'a' ? 0x20 : 0);
+        }
+    }
+    return 0;
+}
+
+static const char *display_text(uint32_t code)
+{
+    switch (code) {
+        case '\t': case '\r': case '\n': case 0xA0: case 0x202F: return " ";
+        case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: case 0x2212: return "-";
+        case 0x2018: case 0x2019: case 0x201A: return "'";
+        case 0x201C: case 0x201D: case 0x201E: return "\"";
+        case 0x2022: return "*";
+        case 0x2026: return "...";
+        case 0x20AC: return "EUR";
+        case 0xFEFF: case 0xFE0E: case 0xFE0F: return "";
+        default: return (code < 0x20 || (code >= 0x7F && code < 0xA0)) ? "?" : NULL;
+    }
+}
+
+static unsigned write_utf8(char out[4], uint32_t code)
+{
+    if (code < 0x80) {
+        out[0] = (char)code;
+        return 1;
+    }
+    unsigned size = (code < 0x800) ? 2 : (code < 0x10000) ? 3 : 4;
+    for (unsigned i = size - 1; i > 0; i--) {
+        out[i] = (char)(0x80 | (code & 0x3F));
+        code >>= 6;
+    }
+    out[0] = (char)((0xFF << (8 - size)) | code);
+    return size;
+}
+
+static void append_payload(char text[APRS_RX_TEXT_SIZE], unsigned used, const uint8_t *payload, unsigned length,
+                           bool western_fallback)
+{
+    for (unsigned i = 0; i < length && used < APRS_RX_TEXT_SIZE - 1;) {
+        const uint8_t *bytes = payload + i;
+        uint32_t code;
+        unsigned size = read_utf8(bytes, length - i, &code);
+        if (size == 0) {
+            code = western_fallback ? western_code(*bytes) : '?';
+            size = 1;
+        }
+        i += size;
+        if (((code >= 'A' && code <= 'Z') || (code >= 'a' && code <= 'z')) &&
+            i + 1 < length && payload[i] == 0xCC) {
+            uint32_t composed = compose_accent(code, payload[i + 1]);
+            if (composed) {
+                code = composed;
+                i += 2;
+            }
+        }
+
+        char utf8[4];
+        const char *visible = display_text(code);
+        unsigned count;
+        if (visible) {
+            count = (unsigned)strlen(visible);
+        } else {
+            count = write_utf8(utf8, code);
+            visible = utf8;
+        }
+        if (count >= APRS_RX_TEXT_SIZE - used) {
+            break;
+        }
+        memcpy(text + used, visible, count);
+        used += count;
     }
     text[used] = 0;
 }
@@ -167,6 +281,8 @@ void aprs_rx_format(char text[APRS_RX_TEXT_SIZE], const char *source, const uint
     }
     unsigned used = (unsigned)snprintf(text, APRS_RX_TEXT_SIZE, "%.9s%s%s: ", source,
                                        addressee[0] ? ">" : "", addressee);
+    // Treat undecodable octets as legacy text only after recognizing the APRS data type.
+    bool recognized_text = start != 0;
     while (start < length && (payload[start] == ' ' || payload[start] == '\t')) {
         start++;
     }
@@ -174,7 +290,7 @@ void aprs_rx_format(char text[APRS_RX_TEXT_SIZE], const char *source, const uint
         length--;
     }
     if (length > start) {
-        append_payload(text, used, payload + start, length - start);
+        append_payload(text, used, payload + start, length - start, recognized_text);
     }
     unsigned end = (unsigned)strlen(text);
     if (coordinates[0]) {

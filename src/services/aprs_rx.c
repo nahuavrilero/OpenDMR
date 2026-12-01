@@ -21,13 +21,7 @@ typedef struct {
 } channel_key_t;
 
 static channel_key_t listening;
-static struct {
-    channel_key_t channel;
-    uint32_t received_ms;
-    uint16_t length;
-    char source[10];
-    uint8_t payload[APRS_RX_INFO_SIZE];
-} aprs_rx_last_packet; // keep the bytes untouched for debugging
+static channel_key_t last_channel;
 static uint32_t missed;
 
 typedef struct {
@@ -37,13 +31,37 @@ typedef struct {
 } history_packet_t;
 
 static history_packet_t history[APRS_RX_HISTORY_SIZE];
-static unsigned history_next;
-static int history_count;
-static uint32_t history_sequence;
+static const history_packet_t *aprs_rx_last_packet; // points to the raw bytes kept in history
+static uint8_t history_order[APRS_RX_HISTORY_SIZE]; // slot indices, newest first
+static uint8_t history_count;
 
-static unsigned history_slot(unsigned offset)
+// The caller holds the critical section.
+static unsigned history_find(const char *source)
 {
-    return (history_next + APRS_RX_HISTORY_SIZE - 1 - offset) % APRS_RX_HISTORY_SIZE;
+    unsigned pos = 0;
+
+    while (pos < history_count && strcmp(history[history_order[pos]].summary.source, source) != 0) {
+        pos++;
+    }
+    return pos;
+}
+
+static history_packet_t *history_update(const char *source)
+{
+    unsigned pos = history_find(source);
+    uint8_t slot;
+
+    if (pos < history_count) {
+        slot = history_order[pos];
+    } else if (history_count < APRS_RX_HISTORY_SIZE) {
+        slot = history_count++;
+    } else {
+        slot = history_order[--pos];
+    }
+    // Move the slot to the front without copying the packet payloads.
+    memmove(history_order + 1, history_order, pos);
+    history_order[0] = slot;
+    return &history[slot];
 }
 
 // Read the counter words over the cable with dm32dbg.py and the addresses from this build's ELF.
@@ -55,21 +73,13 @@ static void receive_packet(const char *source, const uint8_t *payload, unsigned 
     size_t source_size = strlen(source) + 1;
 
     taskENTER_CRITICAL();
-    aprs_rx_last_packet.channel = listening;
-    aprs_rx_last_packet.received_ms = systime_get_ms();
-    aprs_rx_last_packet.length = (uint16_t)length;
-    memcpy(aprs_rx_last_packet.source, source, source_size);
-    memcpy(aprs_rx_last_packet.payload, payload, length);
-    history_packet_t *packet = &history[history_next];
-    packet->summary.sequence = ++history_sequence;
-    packet->summary.received_ms = aprs_rx_last_packet.received_ms;
+    history_packet_t *packet = history_update(source);
+    packet->summary.received_ms = systime_get_ms();
     memcpy(packet->summary.source, source, source_size);
     packet->length = (uint16_t)length;
     memcpy(packet->payload, payload, length);
-    history_next = (history_next + 1) % APRS_RX_HISTORY_SIZE;
-    if (history_count < APRS_RX_HISTORY_SIZE) {
-        history_count++;
-    }
+    last_channel = listening;
+    aprs_rx_last_packet = packet;
     taskEXIT_CRITICAL();
     aprs_rx_debug[PACKETS]++;
 
@@ -137,25 +147,29 @@ bool aprs_rx_active(void)
     return afrx_running(&receiver);
 }
 
+// Take only the bytes in use while the history is locked. Format text after unlocking.
+static void snapshot(history_packet_t *out, const history_packet_t *packet)
+{
+    out->summary = packet->summary;
+    out->length = packet->length;
+    memcpy(out->payload, packet->payload, packet->length);
+}
+
 bool aprs_rx_latest(uint16_t number, uint32_t frequency, uint8_t config, char text[APRS_RX_TEXT_SIZE],
                     uint32_t *received_ms)
 {
-    char source[10];
-    uint8_t payload[APRS_RX_INFO_SIZE];
-    unsigned length = 0;
+    history_packet_t packet;
 
     taskENTER_CRITICAL();
-    bool found = number != 0 && aprs_rx_last_packet.channel.number == number &&
-                 aprs_rx_last_packet.channel.frequency == frequency && aprs_rx_last_packet.channel.config == config;
+    bool found = aprs_rx_last_packet && number != 0 && last_channel.number == number &&
+                 last_channel.frequency == frequency && last_channel.config == config;
     if (found) {
-        length = aprs_rx_last_packet.length;
-        memcpy(source, aprs_rx_last_packet.source, sizeof(source));
-        memcpy(payload, aprs_rx_last_packet.payload, length);
-        *received_ms = aprs_rx_last_packet.received_ms;
+        snapshot(&packet, aprs_rx_last_packet);
     }
     taskEXIT_CRITICAL();
     if (found) {
-        aprs_rx_format(text, source, payload, length);
+        aprs_rx_format(text, packet.summary.source, packet.payload, packet.length);
+        *received_ms = packet.summary.received_ms;
     }
     return found;
 }
@@ -173,25 +187,26 @@ int aprs_rx_history(aprs_rx_summary_t out[APRS_RX_HISTORY_SIZE])
     taskENTER_CRITICAL();
     int count = history_count;
     for (int i = 0; i < count; i++) {
-        out[i] = history[history_slot((unsigned)i)].summary;
+        out[i] = history[history_order[i]].summary;
     }
     taskEXIT_CRITICAL();
     return count;
 }
 
-bool aprs_rx_message(uint32_t sequence, char text[APRS_RX_TEXT_SIZE])
+bool aprs_rx_message(const char *source, char text[APRS_RX_TEXT_SIZE], uint32_t *received_ms)
 {
     history_packet_t packet;
 
     taskENTER_CRITICAL();
-    uint32_t offset = history_sequence - sequence;
-    bool found = offset < (uint32_t)history_count;
+    unsigned pos = history_find(source);
+    bool found = pos < history_count;
     if (found) {
-        packet = history[history_slot(offset)];
+        snapshot(&packet, &history[history_order[pos]]);
     }
     taskEXIT_CRITICAL();
     if (found) {
         aprs_rx_format(text, packet.summary.source, packet.payload, packet.length);
+        *received_ms = packet.summary.received_ms;
     }
     return found;
 }
