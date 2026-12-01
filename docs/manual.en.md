@@ -280,6 +280,8 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   and the text of the latest valid 1200-baud packet. Position comments appear before the coordinates, and the
   Mic-E reports show their status text. Long packets cycle through the row. The receiver stays awake
   on this channel to catch short bursts. The current beacon transmit status is still shown on its own row.
+- Recognized APRS text fields support UTF-8 and fall back to Latin-1 or Windows-1252 as appropriate. The
+  [APRS receiver guide](../tools/aprs/README.md) includes offline tests and cable diagnostics.
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
   - the caller's callsign, large (its DMR ID when not known);
@@ -472,8 +474,10 @@ Main menu → **Messages** (with the number of unread ones): **Inbox**, **Outbox
 keeps 32 messages; when full, the oldest is replaced. A DMR channel sends DMR messages, an M17 channel M17 messages; other
 modes can't send ("A DMR or M17 channel is needed"), all receive.
 
-**APRS** opens the last 10 decoded APRS packets, newest first. Select a packet to read it. This history is
-kept in RAM until power-off, and each new packet replaces the oldest when the list is full.
+**APRS** opens the latest decoded packet for each of the 10 most recently heard callsigns, newest first.
+Each callsign includes its SSID. A new packet from a listed station updates its entry and moves it to the top.
+Select an entry to read it. When the list is full, a new station replaces the least recently heard one.
+The history is kept in RAM until power-off.
 
 **Inbox / Outbox**: two lines a message: who (callsign or ID, a talk group as TG) and when (the outbox: its state, Sending /
 Sent / Delivered / Not sent), then the start of the text; unread ones have the envelope icon. ▲ ▼ select, the left key reads.
@@ -577,6 +581,7 @@ these settings.**
 | Filter time | After a DMR talk group is heard, only that one is heard for this long |
 | Scan delay, Scan dwell, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
+| Boot duration | Time the custom image stays visible. Choose 0.5–10 seconds, default 1.8 s. A key dismisses the image early. Also available in the CPS under General → Boot screen image → Display time. |
 | VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |

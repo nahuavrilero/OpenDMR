@@ -1,6 +1,6 @@
 # OpenDMR — open firmware for the Baofeng DM-32UV
 
-[中文](README.md) · **[Installation guide](docs/installation.en.md)** · **[User manual](docs/manual.en.md)** · [Support OpenDMR](#support-opendmr)
+[中文](README.md) · [Español — guía del fork](docs/fork.es.md) · **[Installation guide](docs/installation.en.md)** · **[User manual](docs/manual.en.md)** · [Support OpenDMR](#support-opendmr)
 
 Open firmware for the **Baofeng DM-32 / DM-32UV** (SoC **HR_C7000** = CK803S CPU + DMR modem + audio codec).
 The source is open: free to use, change and share for non-commercial purposes; commercial use needs the author's
@@ -95,7 +95,7 @@ Install Bash, Git and GNU Make. Place the native C-SKY GCC toolchain in `toolcha
 From the repository root, run:
 
 ```bash
-./tools/build-linux.sh
+bash tools/build-linux.sh
 ```
 
 The script compiles the current working tree and prints the directory containing the two firmware images, the ELF
@@ -103,10 +103,25 @@ and the link map. It stores builds and caches the pinned submodule sources under
 Set `OPENDMR_BUILD_DIR` to use another location. GitHub access is needed the first time an uninitialized submodule
 revision is requested.
 
-Use `./tools/build-cps.sh` to build the CPS for this fork. It applies the changes in `tools/cps/` to the
+Build the optional variant with `P25=0 bash tools/build-linux.sh`. Its output directory and firmware revision
+include `-nop25`. Existing P25 memories keep their mode in the codeplug and are inactive in this variant.
+YSF still uses shared error correction from the pinned P25 submodule, so both builds require that submodule.
+Set `OPENDMR_CROSS` to an absolute compiler prefix ending in `csky-elf-` to use a toolchain in another directory.
+
+### OpenDMR CPS · Nahü
+
+Use `bash tools/build-cps.sh` to build the CPS for this fork. It applies the changes in `tools/cps/` to the
 [OpenDMR CPS v0.13.1](https://github.com/va3bpf/opendmr-cps/tree/v0.13.1) sources and writes
 `opendmr-cps-nahu.html` to the same build directory. It needs Bash, Git, tar and Python 3, plus access to
-GitHub the first time. Open the HTML file in Chrome or Edge and use **Radio settings → Analog panel**.
+GitHub the first time. Open the HTML file in Chrome or Edge with Web Serial support to connect the radio.
+On narrow screens, use the **Section** selector.
+
+- **General → Boot screen image → Display time** sets how long the image stays on screen. The radio offers
+  the same choices under **Radio options → Boot duration**. The default for older codeplugs is 1.8 seconds.
+- **Radio settings → Analog panel** configures the analog receive diagnostics, recent receptions and APRS status.
+
+Read the radio before editing these settings. Write back with a firmware build that supports them.
+See the [APRS receiver guide](tools/aprs/README.md) for the live channel text, station history and host tests.
 
 ## Flashing (development)
 

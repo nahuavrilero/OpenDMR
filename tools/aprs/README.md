@@ -39,13 +39,26 @@ row displays the source callsign and text of the latest valid 1200-baud AX.25 UI
 show the comment before the coordinates. Mic-E reports show their status text. Longer
 payloads cycle through the row. The receive path stays awake on this channel.
 
-Run `python3 tools/aprs/test_firmware_rx.py` to exercise the radio's 8 kHz decoder on a Linux PC with
-a C compiler. The test resamples the example WAV and feeds the decoder in chunks like the radio.
+**Messages → APRS** keeps one packet per source callsign and SSID, with the ten most recent stations first.
+A new packet from the same station updates the text and timestamp. The oldest station is replaced when the list
+is full. The list is kept in RAM and clears at power-off.
+
+The two views render UTF-8 and recover Latin-1 and Windows-1252 characters in recognized text fields. Curly
+quotes and long dashes are shown with plain equivalents. The raw information field is preserved for debugging.
+
+If the burst is audible but the row does not update, check that the receiver is on a configured FM memory
+in single watch and that the transmitter is sending 1200-baud AFSK to that frequency. The decoder checks the
+AX.25 FCS, UI control/PID and source, destination and digipeater addresses. On OpenDMR the source callsign
+comes from **CPS → General → Identity → Callsign** and the SSID is set in the APRS profile.
+
+Run `python3 tools/aprs/test_firmware_rx.py` on Linux with a C compiler. It exercises the 8 kHz decoder, text
+formatting, and history behavior. The receiver test resamples the example WAV and feeds chunks like the radio.
 
 For hardware debugging, read `aprs_rx_debug` as seven 32-bit words using the exact ELF that was flashed.
 The words are recording starts, start failures, halves read, halves missed, peak processing time in µs,
 latest sample block's peak-to-peak amplitude, and packets decoded. Two words in `aprs_demod_debug`
 count HDLC flags and frames rejected by their FCS across the timing candidates. The Linux build's
 `toolchain/csky-elf/bin/csky-elf-nm` can resolve these symbols to addresses for the `dm32dbg.py mr` command.
-The `aprs_rx_last_packet` symbol keeps the raw information length (little-endian 16-bit at offset 12)
-and the untouched information bytes (offset 24) for inspecting unexpected payloads.
+Read four bytes at the address of `aprs_rx_last_packet` to get the little-endian pointer to the latest
+history entry. A zero pointer means nothing was received yet. Read the information length as a little-endian
+16-bit value at offset 16 from that entry, then the untouched information bytes from offset 18.
