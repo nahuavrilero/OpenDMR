@@ -1,14 +1,12 @@
-# OpenDMR installation guide
+# OpenDMR · Nahü installation guide
 
-Replacing the stock firmware of the **Baofeng DM-32 / DM-32UV** with OpenDMR, updating it later, and going back to
-the stock firmware. Español: [installation.es.md](https://github.com/va3bpf/opendmr-languages/blob/main/docs/installation.es.md) · 中文：[installation.md](installation.md). Using the radio afterwards: the
-[user manual](manual.en.md).
+Install OpenDMR on a Baofeng DM-32 or DM-32UV, update an existing installation, or restore the stock firmware.
+Both the standard build and the build without P25 were tested on the DM-32UV hardware revision 6.
 
-> ⚠️ **Flashing can brick the radio. You do it at your own risk.**
-> **The first step must be the backup**: the data flash holds **this radio's own transmit and receive calibration**,
-> which can't be recovered from another radio.
-> With a backup everything can be put back, even after a failed write: the chip has a bootloader in ROM, so a damaged
-> program flash can always be written again.
+[User manual](manual.en.md) · [Guía del fork en español](fork.es.md) · [中文安装指南](installation.md)
+
+> Flashing can leave the radio unable to start. Before replacing the stock firmware, save and verify backups of
+> both flash chips. The data flash contains the factory transmit and receive calibration measured for your radio.
 
 ## Contents
 
@@ -21,250 +19,234 @@ the stock firmware. Español: [installation.es.md](https://github.com/va3bpf/ope
 7. [Going back to the stock firmware](#7-going-back-to-the-stock-firmware)
 8. [Troubleshooting](#8-troubleshooting)
 
----
-
 ## 1. What you need
 
 ### The release
 
-Download **`OpenDMR-<version>.zip`** from the Releases page and unzip it into a folder (run all the commands below in
-that folder). It holds:
+Download the ZIP from the [fork's Releases page](https://github.com/nahuavrilero/OpenDMR/releases) and extract
+it with its folder structure intact. Run commands from the extracted folder that contains `opendmr.bin` and `tools/`.
 
-| File | What for |
-|---|---|
-| `opendmr.bin` | The firmware |
-| `opendmr_BFUV32.bin` | The same firmware with the header of the stock update mode (special cases only, as in [7](#7-going-back-to-the-stock-firmware)) |
-| `tools/backup/dm32_dump.py`, `tools/backup/dumper/dumper.bin` | Backup / write tool (through the chip's bootloader) |
-| `tools/fonts/ttf/RobotoCondensed-VF.ttf` | The font that tool uses for the text on the radio's screen |
-| `tools/debug/fw_update.py`, `tools/debug/updater/updater.bin` | Updates (while the radio runs OpenDMR) |
-| `tools/debug/pin_wipe.py` | Clears a forgotten power-on / lock PIN (radio off, run, switch on within 30 s; codeplug and settings kept) |
-| `tools/ids/id_db.py` | Builds and writes the DMR ID database with places (user manual, section 13) |
-| `tools/common/cable_speed.py` | The cable speed setting (`--baud`) these tools share |
-| `docs/manual.md`, `docs/manual.en.md`, `docs/manual/` | User manual |
-| `opendmr-cps.html` | Our codeplug software (OpenDMR CPS): double-click it, in Chrome / Edge; see [5](#5-writing-the-codeplug) |
-| `docs/installation.md`, `docs/installation.en.md`, `README.md`, `README.en.md` | This guide, the project's README |
-| `licences/` | The OFL licences of the fonts (Roboto Condensed, Noto Sans SC) |
-| `VERSION.txt` | Version, git commit, packing time |
+| File | Purpose |
+| --- | --- |
+| `opendmr.bin` | Raw firmware for CPS Flasher, `fw_update.py`, and `dm32_dump.py`. Use it for the procedures below. |
+| `opendmr_BFUV32.bin` | OpenDMR wrapped for the Baofeng Firmware Loader in stock update mode (hold PTT + SK1 while powering on). |
+| `opendmr-cps.html` | Packaged **OpenDMR CPS · Nahü**. Open it in desktop Chrome or Edge. |
+| `tools/backup/dm32_dump.py`, `tools/backup/dumper/dumper.bin` | Read or write either flash chip through the CPU bootloader. |
+| `tools/debug/fw_update.py`, `tools/debug/updater/updater.bin` | Update a radio that is running OpenDMR. |
+| `tools/debug/pin_wipe.py`, `tools/ids/id_db.py` | Clear a forgotten PIN or load a DMR ID database with places. See the [manual](manual.en.md). |
+| `docs/`, `VERSION.txt` | Guides and build details, including the firmware commit and CPS version. |
 
-One more download, **`SHA256SUMS.txt`**, holds the checksums (check with
-`certutil -hashfile OpenDMR-<version>.zip SHA256`).
+If you downloaded `SHA256SUMS.txt`, compare the ZIP's SHA-256 hash with its entry. On Windows use
+`Get-FileHash -Algorithm SHA256 OpenDMR-<version>.zip` and on Linux use `sha256sum OpenDMR-<version>.zip`,
+substituting the actual filename.
 
-For the codeplug, use **OpenDMR CPS** (`opendmr-cps.html` in the release, and on the release page on its own) or the
-**OpenGD77 CPS** (not in the release: download it from <https://www.opengd77.com/>, a version with DM32/UV008; tested
-with E2026.07.13.01). See [5](#5-writing-the-codeplug).
+If you build from source on Linux, `bash tools/build-linux.sh` builds the standard firmware, and
+`P25=0 bash tools/build-linux.sh` writes the variant without P25 to a separate directory with `-nop25` in its name.
+Use the `opendmr.bin` inside the chosen build directory. The build script prints the output path.
+`bash tools/build-cps.sh` generates `opendmr-cps-nahu.html`. See the [Linux build prerequisites](fork.es.md#compilar-en-linux).
 
-### Computer
+### Cable and software
 
-- Windows 10 / 11.
-- **Python 3** (<https://www.python.org/downloads/>; tick "Add python.exe to PATH" in the installer), then in
-  PowerShell:
+Charge the battery and seat the programming plug all the way into the radio. On Windows, find the port under
+**Device Manager → Ports (COM & LPT)**. On Linux, check which device appears when you connect the cable and
+make sure your account can access it. The examples use `COM6` and `/dev/ttyUSB0`. Substitute your actual port.
+Only one application can use it at a time.
 
-  ```powershell
-  py -m pip install pyserial pillow
-  ```
+For the browser workflow, open the CPS in desktop Chrome or Edge with Web Serial. Click **Connect**, select the
+port, open **Flasher**, then click **Choose folder…** and select the extracted release folder. If you built the
+firmware separately, you can select that build's `opendmr.bin` under **Advanced → Use another firmware file…**
+after loading a release folder with the radio-side tools.
 
-  (pillow is optional: with it the radio's screen shows text as well as the progress.)
+For the terminal workflow, install Python 3 and pyserial. Pillow is optional and adds progress text on the radio
+during backup and restore.
 
-### Programming cable
+**Windows (PowerShell)**
 
-- The CH340 cable that came with the radio works; an FTDI cable (e.g. BTECH PC03) is more reliable.
-- Plugged in, Device Manager → Ports (COM & LPT) shows its COM port (the commands below say `COM6`: use yours).
-  Install the CH340 driver if Windows has none.
-- Push the plug all the way in: the DM-32's socket is tight, and a plug that isn't fully in fails to communicate.
+```powershell
+py -m pip install pyserial pillow
+```
 
-### Battery
+**Linux**
 
-Charge it fully first. The whole job (mostly the backup) takes about 40 minutes.
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install pyserial pillow
+```
 
----
+Keep the virtual environment active for the Linux examples. Close or disconnect the CPS before using a terminal
+command on the serial port.
 
 ## 2. Backup (required)
 
-The DM-32 has two flash chips:
+The **program flash** (1 or 2 MB) contains the firmware and bootloader. The **data flash** (16 MB) contains the
+stock codeplug, fonts, voice prompts and the factory calibration. An exported CPS codeplug is useful as a reference
+for channels. The flash backups are what you need to restore both the stock firmware and its data.
 
-| Chip | Contents | Backup time |
-|---|---|---|
-| Program flash (25Q08 or 25Q16, 1 – 2 MB) | Bootloader, stock firmware | About 1 minute |
-| Data flash (25Q128, 16 MB) | Stock codeplug, fonts, voice, **calibration** | About 13 minutes |
+### With CPS Flasher
 
-**Read each chip twice**: only two identical reads make a reliable backup.
+Open **Flasher → Backup and restore**. Download both **Program flash** and **Data flash**. For each operation,
+follow the prompt to switch the radio off, then on within 30 seconds without holding any keys. Flasher detects
+the chip size and verifies the reads before downloading them. Keep both files and label them with the radio's
+serial number. For a 2 MB program flash backup, use the terminal when [restoring it](#7-going-back-to-the-stock-firmware).
 
-Every run goes the same way:
+### With the terminal
 
-1. **Switch the radio off** and plug in the cable;
-2. Run the command; it says `switch the radio on now (within 30 s)`;
-3. **Switch the radio on within 30 s, without pressing any key.** A black screen or a progress screen, and the LED
-   off, are normal;
-4. Wait until the command ends (it shows the bytes and the seconds), then **switch the radio off** before the next one.
+Before each `dm32_dump.py` command, switch the radio **off**. Run the command and wait for
+`switch the radio on now (within 30 s)`. Switch it on within that window without holding any keys. A black screen
+or a progress display with the LED off is normal. Wait for the command to finish before switching it off again.
 
-```powershell
-mkdir backup
-py -u tools\backup\dm32_dump.py COM6 program backup\program-1.bin
-py -u tools\backup\dm32_dump.py COM6 program backup\program-2.bin
-py -u tools\backup\dm32_dump.py COM6 data    backup\data-1.bin
-py -u tools\backup\dm32_dump.py COM6 data    backup\data-2.bin
-```
-
-Compare the two reads:
+**Windows (PowerShell)**
 
 ```powershell
-fc.exe /b backup\program-1.bin backup\program-2.bin
-fc.exe /b backup\data-1.bin backup\data-2.bin
+New-Item -ItemType Directory -Force backup
+py -u tools/backup/dm32_dump.py COM6 program backup/program-1.bin
+py -u tools/backup/dm32_dump.py COM6 program backup/program-2.bin
+py -u tools/backup/dm32_dump.py COM6 data backup/data-1.bin
+py -u tools/backup/dm32_dump.py COM6 data backup/data-2.bin
+fc.exe /b backup/program-1.bin backup/program-2.bin
+fc.exe /b backup/data-1.bin backup/data-2.bin
 ```
 
-Both must say **"FC: no differences encountered"**. If not, read again until two reads are the same.
+**Linux**
 
-Copy the `backup` folder somewhere safe (cloud, USB stick) and **label it with the radio's serial number**: a backup
-belongs to its own radio only.
+```bash
+mkdir -p backup
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 program backup/program-1.bin
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 program backup/program-2.bin
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 data backup/data-1.bin
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 data backup/data-2.bin
+cmp backup/program-1.bin backup/program-2.bin
+cmp backup/data-1.bin backup/data-2.bin
+```
 
----
+Both pairs must match byte for byte. `fc.exe` reports no differences and `cmp` exits successfully with no output
+when the files match. Repeat any mismatched reads before proceeding. Keep the verified copies somewhere safe
+and label them with the radio's serial number. The backups belong to that radio.
 
 ## 3. Writing the firmware
 
-As for the backup: radio off, run the command, switch on within 30 s, no key. `--write` writes only the 4 KB sectors
-that differ from the file, reads each one back, and compares everything again at the end.
+After saving both backups, choose **Flasher → Install on a stock radio → Install**. Follow the off/on prompt
+without holding any keys. Keep the cable connected until Flasher confirms completion.
+
+For the terminal alternative, use the off/on procedure from [Backup](#2-backup-required).
+
+**Windows (PowerShell)**
 
 ```powershell
-py -u tools\backup\dm32_dump.py COM6 program opendmr.bin --write --start 0xC000
+py -u tools/backup/dm32_dump.py COM6 program opendmr.bin --write --start 0xC000
 ```
 
-(The bootloader, below `0xC000`, is never touched.) It should end with `... sectors written, all ... the same as the
-file`. Switch the radio off.
+**Linux**
 
----
+```bash
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 program opendmr.bin --write --start 0xC000
+```
+
+The command writes the firmware from `0xC000` and preserves the bootloader below that address.
+It writes and verifies the sectors that differ. Once verification finishes, switch the radio off.
 
 ## 4. First start
 
-The radio starts on the channel screen. With no settings yet it uses the defaults; the codeplug is empty: the CPS
-writes it in the next step.
-
-Worth doing first:
-
-- **Language**: hold the menu key (the left key under the screen) for the main menu → Options → Language, the menu
-  key switches English / 中文;
-- **Your DMR ID**: Options → General options → User DMR ID (or in the CPS);
-- **Time and date**: main menu → Radio info → Time / Date (with a GPS fix the clock is set by itself: see "GPS" in
-  the manual).
-
-Keys and screens: the [user manual](manual.en.md).
-
----
+Power on normally. OpenDMR starts on the channel screen. On a first install, set up channels and zones using
+the CPS. Hold the menu key to open the main menu. Set a DMR ID in **Options → General options → User DMR ID**
+or in the CPS. Set the clock under **Radio info → Time / Date**, or let the GPS set it once it has a position fix.
 
 ## 5. Writing the codeplug
 
-Either program works; the codeplug is the same, so they can be mixed:
+1. Open **OpenDMR CPS · Nahü** in Chrome or Edge and power on the radio normally with OpenDMR running.
+   Unlock it and leave it on the channel screen.
+2. Click **Connect** and choose the programming cable's serial port.
+3. Click **Read radio → Save file** to save the current codeplug and settings before editing. On a narrow screen,
+   open the **Section** selector to reach the CPS pages.
+4. Edit the codeplug or settings, then click **Write radio**. Keep the cable connected until the write finishes
+   and the radio restarts.
 
-| | OpenDMR CPS (`opendmr-cps.html` in the release) | OpenGD77 CPS |
-|---|---|---|
-| Install | Nothing: double-click it, in Chrome / Edge | A Windows program |
-| Chinese names | Typed in, written as GB2312, shown on the radio | Not tested |
-| P25 channels and the NAC, AM / USB / LSB | Edited | P25 shown as DMR, AM etc. as analog: lost when edited |
-| The radio's settings (power levels, backlight, mic gain, ...) | Read and written | Not read or written |
-| DMR ID database (callers' names) | Not yet | Written |
+For the analog receive display, use **Radio settings → Analog panel** to enable RX diagnostics, recent receptions,
+and APRS status individually. Set the startup image duration using **General → Boot screen image → Display time**.
+The image also needs to be loaded and **Boot screen** enabled in the radio options.
 
-**OpenDMR CPS**:
-
-1. Open `opendmr-cps.html` in Chrome or Edge;
-2. Switch the radio **on normally** (running OpenDMR), plug in the cable, click "Connect" and pick the cable's
-   serial port;
-3. "Read radio" → edit → "Write radio"; the radio restarts when written. "Save file" first for a backup.
-
-**OpenGD77 CPS**:
-
-1. Download the OpenGD77 CPS from <https://www.opengd77.com/> (a version with DM32/UV008; tested with
-   E2026.07.13.01) and install it;
-2. Start the OpenGD77 CPS, **Radio type DM32/UV008**;
-3. Switch the radio **on normally** (running OpenDMR) and plug in the cable;
-4. **Read codeplug** once first, edit the channels, zones, contacts, TG lists, ..., then **Write codeplug**.
-
-While it reads or writes, the radio shows which part and how far: don't unplug the cable.
-
-- The stock CPS and stock codeplug files **can't** be used: make the codeplug again.
-- The OpenGD77 CPS also writes the DMR ID database (callers' names) and the satellite keps; it doesn't read or write
-  the radio's settings: change them in the radio's menus, or with OpenDMR CPS.
-
----
+The stock CPS and its codeplug files are for the stock firmware. The [OpenGD77 CPS](https://www.opengd77.com/)
+with radio type **DM32/UV008** can edit compatible codeplug data. Use the Nahü CPS for fork settings and supported
+OpenDMR modes and fields such as P25 and its NAC. Edit YSF channels on the radio to keep their mode.
 
 ### Interface languages
 
-The firmware has English only. The other languages (Chinese, Spanish, ...) and the Chinese font `cjk.bin` are kept
-by their translators in [opendmr-languages](https://github.com/va3bpf/opendmr-languages): download it (Code -> Download ZIP) and unzip it. In
-the OpenDMR CPS, connect the radio, open the Languages page, Choose folder: its `languages` folder. Tick the
-languages wanted; Write to the radio (Chinese with its font about 2 minutes). Then choose it in the radio's Options -> Language. Write Chinese even for an
-English interface: Han characters in channel and contact names need its font.
-
----
+English is built in. Download extra languages and the Chinese font from
+[opendmr-languages](https://github.com/va3bpf/opendmr-languages). In the CPS, connect the radio and open
+**Languages → Choose folder**, then select the downloaded `languages` folder. Select the languages you want and
+write them to the radio. Choose the interface language under **Options → Language**. Install the Chinese font
+if your channel or contact names use Han characters, even with the menus in English.
 
 ## 6. Updating
 
-With OpenDMR running, a new version needs no power cycle and no timing: radio on, cable in, then
+Start OpenDMR normally, unlock the radio and leave it on the channel screen without transmitting. You can
+save the current codeplug first with **Read radio → Save file**.
+
+In the browser, choose **Flasher → Update OpenDMR → Update**. For the terminal alternative, disconnect the CPS
+and run one of the following commands with the radio still on.
+
+**Windows (PowerShell)**
 
 ```powershell
-py tools\debug\fw_update.py opendmr.bin --port COM6
+py tools/debug/fw_update.py opendmr.bin --port COM6
 ```
 
-Only the changed sectors are written (about 35 s for all of them), the screen shows the progress, the radio restarts
-at the end. Settings and codeplug stay.
+**Linux**
 
-The cable speed is chosen by itself (the fastest that worked on this port last time). With a cable that isn't
-reliable, give one, e.g. `--baud 250000`; `--baud 115200` is the slowest and safest. `id_db.py write` and
-`tools/lang/lang_tool.py` take the same `--baud`.
+```bash
+python3 tools/debug/fw_update.py opendmr.bin --port /dev/ttyUSB0
+```
 
-Coming from 0.7.0 or earlier: languages and fonts have a new format, so after the update the interface is in English
-and Chinese names cannot be shown: write them once with the CPS (section 5, Interface languages). Do the same when
-a later release changes a language; what the radio has the same is not written again.
+The updater writes changed sectors and restarts the radio. It keeps the codeplug and settings. With the build
+without P25, saved P25 channels stay in the codeplug and their P25 transmit and receive paths are inactive.
 
-If `fw_update.py` fails or the radio doesn't start, write `opendmr.bin` again as in section 3 (power off, power on
-handshake).
+When updating from 0.7.0 or earlier, install the languages and fonts again from the CPS. Those versions used
+an earlier format.
 
----
+If OpenDMR can no longer start, use [Writing the firmware](#3-writing-the-firmware) to reload the raw
+`opendmr.bin` through the bootloader.
 
 ## 7. Going back to the stock firmware
 
-Write **this radio's own** backup back (radio off, run, switch on within 30 s):
+Restore both backups from **the same radio** to recover its stock firmware and factory data.
+
+In the CPS, open **Flasher → Backup and restore**, then click **Write back…** for each flash chip and select
+the matching backup. Follow the off/on prompt for each write. Use the terminal if you have a 2 MB program
+flash backup, which the CPS may reject because of its size.
+
+The examples use the verified files from [Backup](#2-backup-required). For each command, power the radio off,
+start the command and power the radio on without holding any keys when prompted.
+
+**Windows (PowerShell)**
 
 ```powershell
-py -u tools\backup\dm32_dump.py COM6 program backup\program-1.bin --write
-py -u tools\backup\dm32_dump.py COM6 data    backup\data-1.bin --write
+py -u tools/backup/dm32_dump.py COM6 program backup/program-1.bin --write
+py -u tools/backup/dm32_dump.py COM6 data backup/data-1.bin --write
 ```
 
-`--write` changes only the sectors that differ. With both chips written back, the radio is exactly as it was at the
-backup (stock firmware, codeplug, voice, calibration).
+**Linux**
 
-To put back only the stock firmware and leave the data flash: hold **PTT + SK1** while switching on (the stock update
-mode), then write the stock firmware with the stock CPS's Firmware loader.
+```bash
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 program backup/program-1.bin --write
+python3 -u tools/backup/dm32_dump.py /dev/ttyUSB0 data backup/data-1.bin --write
+```
 
-What OpenDMR wrote into the data flash (Chinese font, codeplug, settings) stays there, and data the stock firmware
-uses may have been overwritten: for a full restore, write the data flash backup back.
-
----
+By default, the program flash restore preserves the bootloader below `0xC000`. If you use the Baofeng
+Firmware Loader instead, select the actual Baofeng stock firmware for your hardware. That procedure restores
+the firmware only. Restoring the original data flash also recovers your stock codeplug and calibration.
 
 ## 8. Troubleshooting
 
-**Nothing happens after `switch the radio on now`, or an error**
-
-- Start with the radio **off**, switch it on after the message, no key while it starts.
-- When a radio running OpenDMR doesn't switch off with the knob, **take the battery out** and put it back.
-- Check the COM port number and that the plug is fully in.
-- Try a cable with another chip (the CH340 is fussy about the timing; FTDI cables do better).
-- `py -u tools\backup\dm32_dump.py COM6 program --speedtest` shows what speeds the cable manages; if it is unreliable,
-  add `--baud 115200` (slower, steadier).
-
-**A write was interrupted**
-
-No harm: run the same command again. Only the sectors that differ are written, the ones already done are left. The
-bootloader is in the chip, so a damaged program flash can always be written again.
-
-**Chinese text shows as boxes or nothing**
-
-Chinese and its font are missing or incomplete: write them with the CPS (section 5, Interface languages; the font
-`cjk.bin` goes with Chinese). Interface text shown as "??" has the same cause.
-
-**Which version is on the radio**
-
-Main menu → Firmware info: the first line is the version (git commit), then the build time.
-
-**How long to keep the backup**
-
-For good. Its calibration was measured on this radio in the factory: without it the transmit power and the receiver
-are no longer accurate.
+- **`fw_update.py` shows `no answer`.** Check that the radio is running OpenDMR, unlocked and on the channel
+  screen. Verify the port, serial permissions and cable seating. Disconnect the CPS and close any other
+  serial application before retrying.
+- **The backup or bootloader install never starts.** Power the radio off before each terminal command, then on
+  without keys after the prompt. If the radio stays powered despite turning the knob off, reseat the battery
+  before starting the next attempt.
+- **The link drops during a transfer.** Try adding `--baud 115200` to the terminal command or using another
+  programming cable. After an interrupted write, follow the same procedure again to verify and finish the write.
+- **Chinese text shows as boxes or question marks.** Write Chinese and its font again using
+  [Interface languages](#interface-languages).
+- **Check which firmware is installed.** Open **Main menu → Firmware info** and scroll with ▲ ▼ or the knob to
+  see the commit, the fork credit and the build time.

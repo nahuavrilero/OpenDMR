@@ -61,8 +61,13 @@ FILES = {
     'docs/installation.en.md': 'docs/installation.en.md',
     'docs/manual.md': 'docs/manual.md',
     'docs/manual.en.md': 'docs/manual.en.md',
+    'docs/fork.es.md': 'docs/fork.es.md',
+    'docs/p25.md': 'docs/p25.md',
 }
-FOLDERS = {'docs/manual': 'docs/manual'}  # the screenshots of the manual
+FOLDERS = {
+    'docs/manual': 'docs/manual',
+    'docs/fork-screenshots': 'docs/fork-screenshots',
+}
 
 
 def git(*args):

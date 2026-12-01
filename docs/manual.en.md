@@ -1,13 +1,13 @@
-# OpenDMR user manual
+# OpenDMR · Nahü user manual
 
-For the **Baofeng DM-32 / DM-32UV** running the OpenDMR firmware. Español: [manual.es.md](https://github.com/va3bpf/opendmr-languages/blob/main/docs/manual.es.md) · 中文版：[manual.md](manual.md).
+For the Baofeng DM-32 and DM-32UV running Nahü's fork of OpenDMR. Both firmware variants were tested on the
+DM-32UV hardware revision 6. See the [installation guide](installation.en.md) for backups, first installation,
+updates and stock recovery.
 
-Every picture is a real screenshot from the radio (`tools/debug/fshot.py`, 240×320). The location on the GPS and
-radio info screens is blurred.
+[Guía del fork en español](fork.es.md) · [中文版](manual.md)
 
-> This manual matches firmware 25340747 (2026-11-07). Installing, upgrading and going back to the stock firmware:
-> the [installation guide](installation.en.md).
-> **Back up both flash chips before flashing anything**: the backup holds this radio's own calibration.
+The [fork screenshots](fork-screenshots/gallery.png) were rendered at 240 × 320 by the firmware's drawing routines
+using sample radio, GPS and APRS data. The other screens were captured on a radio running upstream OpenDMR.
 
 ## Contents
 
@@ -79,10 +79,10 @@ Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quic
 
 ## 2. The screen
 
-<img src="manual/en/channel-idle.png" alt="Channel screen"> <img src="manual/en/main-menu.png" alt="Main menu">
+<img src="fork-screenshots/channel-dmr.png" width="200" alt="DMR channel screen"> <img src="fork-screenshots/main-menu.png" width="200" alt="Main menu">
 
 - **Status bar** (top, on the theme's band): signal bars (all there as on the S meter, the ones with signal lit white), timeslot `TS1`/`TS2`, colour code `CC1`
-  (DMR), scan icon, GPS pin (when the GPS is on: dim while it searches, lit with a fix), time, battery. The whole bar
+  (DMR), scan icon, GPS pin (cross while searching, circle with a position fix), time, battery. The whole bar
   turns green while receiving and red while transmitting (the transmit icon in place of the signal bars, nothing
   else moves).
 - **Main area**: on the channel screen the zone and position, the channel name (large), the frequency, the talk
@@ -178,7 +178,7 @@ the 2nd to 4th decimals, 25 kHz the 2nd and 3rd, 6.25 kHz the 3rd to 5th, 5 and 
 shows "Switch to FM or DMR". Their squelch is on the signal strength (0 %: always open); it closes after the signal
 stayed under it for 0.2 s (AM) or 0.5 s (USB, LSB), so the pauses in speech don't cut the audio. In USB and LSB the knob
 tunes 100 Hz a click; tune to the suppressed carrier (e.g. 144.300 MHz), then a little either way until the voice sounds
-right. The mode is kept with the channel and the VFO; the CPS sees such a channel as analog.
+right. The radio keeps the mode for the channel and VFO. OpenDMR CPS · Nahü can edit AM, USB and LSB channels.
 
 **108 – 137 MHz (aviation) is receive only**, in any mode: set AM (SK1 + \*) to listen. The radio's front end is made for
 137 MHz and up, so it is less sensitive there; the PTT shows "OUT OF BAND".
@@ -190,8 +190,10 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
   same NAC are received; `F7E` receives them all. It is set in the channel details (on a P25 channel the colour code
   row becomes the NAC; ◀ ▶ step 1, held 0x10).
 - The **talk group** is chosen as in DMR (▶ ◀, typed, contacts); only group calls are sent.
-- An encrypted call only shows a lock and is not played. The CPS sees a P25 channel as DMR: **editing that channel in
-  the CPS may change its NAC**.
+- An encrypted call shows a lock and stays muted. Edit the NAC with OpenDMR CPS · Nahü. OpenGD77 CPS can show
+  a P25 channel as DMR, and editing it there may change the NAC.
+- The standard build includes P25. The build without P25 preserves saved P25 channels and can still display their
+  labels. P25 transmit and receive are inactive, and the radio skips P25 when cycling through modes.
 - Known issues and the technical details: [docs/p25.md](p25.md) (in Chinese).
 
 **NXDN** (NXDN48, 6.25 kHz, conventional simplex voice, clear): the bottom bar shows `NXDN` and `6.25K`; below the
@@ -237,7 +239,7 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   the status bar).
 - Received by software demodulation as P25; transmitted with our own AMBE+2 encoder at YSF's +-2.7 kHz deviation. Tested
   with an MMDVM hotspot (it decodes our transmissions at 0.1 - 0.2 % BER) and with real Yaesu FTM-400D recordings.
-- The CPS does not support YSF channels yet: use the VFO, or set a channel's mode to YSF in its details on the radio.
+- Set YSF in the VFO or channel details on the radio. Edit YSF channels on the radio to keep their mode.
 
 ### VFO quick menu (menu key)
 
@@ -266,6 +268,15 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - The S meter's scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. The signal bars follow it: one from S1, all from
   S8. A quiet channel outdoors shows S0; indoors, the noise of computers and other electronics can light a unit or
   two.
+
+### Analog channels and APRS reception
+
+<img src="fork-screenshots/channel-fm.png" width="200" alt="FM channel with receive diagnostics and recent receptions"> <img src="fork-screenshots/aprs-channel.png" width="200" alt="FM channel with a decoded APRS packet">
+
+- On FM, audio plays when the squelch opens. Press ▶ ◀ to change the threshold. At 0%, the squelch stays open
+  and any configured receive tone still applies. VFO changes are saved. A memory channel returns to its own setting
+  after changing channels, switching to VFO or powering off. Channels without their own setting use the band default
+  under **Radio options**.
 - On an analog memory channel in single watch, the line above the S meter shows RSSI in dBm and whether squelch
   is closed, the receiver is waiting for the channel's CTCSS/DCS, or receive audio is open. The clock row shows up
   to two completed receptions, newest first. Each entry shows time since it ended, how long audio was open, and
@@ -276,12 +287,18 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - In this fork's CPS, **Radio settings → Analog panel** sets the visibility of the RX diagnostics, recent
   receptions and APRS status independently. Read the radio, edit the options, then write to the radio. If
   recent receptions have never been set in the CPS, they follow the radio's Hide recent callers option.
-- On an FM memory with an APRS configuration in single watch, the APRS receive row shows the source callsign
-  and the text of the latest valid 1200-baud packet. Position comments appear before the coordinates, and the
-  Mic-E reports show their status text. Long packets cycle through the row. The receiver stays awake
-  on this channel to catch short bursts. The current beacon transmit status is still shown on its own row.
-- Recognized APRS text fields support UTF-8 and fall back to Latin-1 or Windows-1252 as appropriate. The
-  [APRS receiver guide](../tools/aprs/README.md) includes offline tests and cable diagnostics.
+- Assign an APRS profile to an FM memory, then leave the channel open in single watch with scanning off.
+  The **APRS RX** row replaces the tone and squelch row and displays the source callsign and text of the latest
+  valid 1200-baud AFSK packet. Position comments appear before the coordinates. Mic-E reports show their status
+  text. Long packets cycle through the row. The receiver stays awake to catch short bursts. Beacon transmit
+  status has its own row.
+- Recognized APRS text fields support UTF-8, with a Latin-1 or Windows-1252 fallback. If you hear a burst without
+  a new entry, check the receive frequency, FM mode, APRS profile and 1200-baud AFSK. The decoder requires a valid
+  AX.25 UI frame with a valid source address and checksum. The APRS receiver guide covers offline tests and
+  decoder diagnostics. [APRS receiver guide](https://github.com/nahuavrilero/OpenDMR/blob/dual-watch-aprs/tools/aprs/README.md)
+
+### Digital callers
+
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
   - the caller's callsign, large (its DMR ID when not known);
@@ -296,10 +313,6 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - On DMR and P25 channels, the channel screen shows the last two callers of Last heard of that same protocol (callsign
   and name, how long ago, and the talk group or `PC` of each call). The caller shows there within about 0.7 s.
   Display options → **Recent callers** turns the block off (it is on by default); FM, AM, USB, LSB and NXDN channels never show it.
-- FM: audio when the squelch opens; ▶ ◀ change the squelch, shown on the screen for a moment. 0 % is always open
-  (the noise is heard); a receive tone still applies. The squelch changed on a channel is for now (back to the
-  channel's own after another channel, the VFO or power off); on a VFO it is kept. A channel without its own squelch
-  uses the band's default squelch of Radio options.
 
 ---
 
@@ -354,7 +367,7 @@ While transmitting:
 
 ## 8. Dual watch
 
-<img src="manual/en/dual-watch.png" alt="Dual watch">
+<img src="fork-screenshots/dual-watch.png" width="200" alt="Dual Watch with the last path that opened audio marked">
 
 Two paths watched at once, each **any channel or VFO A / B** (both may be the same). The dual watch is the home
 screen with one more path watched: the **selected path** is the home screen's channel or VFO, and the keys work as there.
@@ -456,9 +469,10 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 
 ### Firmware info
 
-<img src="manual/en/firmware-info.png" alt="Firmware info">
+<img src="fork-screenshots/firmware-info.png" width="200" alt="Firmware info with the Nahü fork credit"> <img src="fork-screenshots/firmware-credits.png" width="200" alt="Firmware credits further down the screen">
 
-Version (git commit), fork credit, build time, chip, model, and credits. Use ▲ ▼ or the knob to scroll.
+The version is the git commit. The screen also shows the Nahü fork credit, build time, chip, model and contributor
+credits. Use ▲ ▼ or the knob to scroll.
 
 ### Last heard
 
@@ -473,6 +487,8 @@ call to the caller); **#** held clears the list.
 Main menu → **Messages** (with the number of unread ones): **Inbox**, **Outbox**, **Write message**, **Quick texts**. Each box
 keeps 32 messages; when full, the oldest is replaced. A DMR channel sends DMR messages, an M17 channel M17 messages; other
 modes can't send ("A DMR or M17 channel is needed"), all receive.
+
+<img src="fork-screenshots/aprs-history.png" width="200" alt="APRS history with one entry per callsign and SSID"> <img src="fork-screenshots/aprs-message.png" width="200" alt="Decoded APRS packet detail">
 
 **APRS** opens the latest decoded packet for each of the 10 most recently heard callsigns, newest first.
 Each callsign includes its SSID. A new packet from a listed station updates its entry and moves it to the top.
@@ -517,12 +533,14 @@ E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
 
 ### Satellite
 
-<img src="manual/en/satellite.png" alt="Satellite">
+<img src="fork-screenshots/satellite-list.png" width="200" alt="Upcoming satellite passes filtered by elevation"> <img src="fork-screenshots/satellite-pass.png" width="200" alt="Satellite pass with polar plot, azimuth and elevation"> <img src="fork-screenshots/satellite-signal.png" width="200" alt="Satellite signal view with a large S meter">
 
-Needs **the time and your location** (Radio info, or the GPS) and **the satellite keps written by the CPS**.
-In the upcoming passes list, press **#** to toggle the filter for maximum elevations above 40°.
-Open a pass from the list to see its polar track, azimuth, elevation, and Doppler-corrected frequencies. Press ▼
-to switch between the pass and the signal view, which shows the received signal in dBm and on a large S meter.
+Set the time and your location in **Radio info** or obtain them from GPS. Use the CPS to write the satellite
+orbital elements (keps). In the upcoming passes list, press **#** to toggle the filter for passes whose maximum
+elevation exceeds 40°.
+
+Open a pass to see its polar track, azimuth, elevation and Doppler-corrected frequencies. Press **▼** to switch
+between the pass and signal views. The signal view shows received power in dBm and on a large S meter.
 The menu key switches voice / APRS / other. The pass screen tunes the radio with the Doppler correction, and the PTT
 transmits on the corrected frequency of that moment. On the **APRS** frequencies the PTT sends
 an APRS beacon through the satellite's digipeater instead of voice (as OpenGD77): it uses the APRS configuration
@@ -533,12 +551,12 @@ with CPS".
 
 ### GPS
 
-<img src="manual/en/gps.png" alt="GPS">
+<img src="fork-screenshots/gps-searching.png" width="200" alt="GPS searching with a cross in the status icon"> <img src="fork-screenshots/gps-fixed.png" width="200" alt="GPS position fix with a circle in the status icon">
 
-The status bar shows a pin with a cross while GPS is on and searching, and a pin with a circle when it has a position fix.
-Sky plot (GPS blue, BeiDou orange, filled when used), signal bars of the satellites, latitude and longitude,
-satellites, altitude, UTC and local time. **The menu key switches the GPS on / off.** With a fix the clock is set from
-the GPS; APRS and the satellite screen can use the GPS location.
+The status bar shows a pin with a cross while GPS is searching and a pin with a circle when it has a position fix.
+The GPS screen shows the sky plot (GPS blue, BeiDou orange, filled when used), satellite signal bars, coordinates,
+altitude, UTC and local time. **Press the menu key to switch GPS on or off.** With a fix the radio sets its clock
+and can use the position for APRS and satellite passes.
 
 ---
 
@@ -546,8 +564,8 @@ the GPS; APRS and the satellite screen can use the GPS location.
 
 Main menu → Options. On every settings list: ▲ ▼ choose, **◀ ▶ (or the knob) change the value**, the menu key opens
 a sub list or does an action (it doesn't change a value; "Select" shows where it does something), the back key goes
-back. Settings work at once and are saved at power off. **The CPS doesn't read or write
-these settings.**
+back. Settings take effect immediately and are saved at power-off. OpenDMR CPS · Nahü can read and write
+supported radio settings, including the analog panel and startup image duration.
 
 <img src="manual/en/options.png" alt="Options">
 
@@ -590,6 +608,10 @@ these settings.**
 | User Power | PA drive of the "user" power level (+W-), 0 - 4100 (steps of 10 with SK2 held) |
 | DMR crc | Off: DMR data CRC errors are ignored |
 | DMR SMS format | The format DMR messages are sent in, see [Messages](#messages) |
+
+<img src="fork-screenshots/boot-duration.png" width="200" alt="Boot duration setting in Radio options">
+
+Load a custom image in the CPS and enable **Boot screen** on the radio to display it at startup.
 
 RAS repeaters need `DMR crc = Off`: their LC CRC is computed with a secret key, so the standard check fails on purpose.
 The FEC still runs; only the final CRC check is skipped.
@@ -681,8 +703,10 @@ Once the stock sector is back (a backup written back, for example), it is used a
 
 - Mode: Off / Manual (SK1 + 3 sends one) / PTT (after each transmission) / Auto (on the interval, with decay) /
   Smart (SmartBeaconing);
-- Location: the fixed location of the channel's APRS configuration, or the GPS. GPS beacons need a position fix.
-  Speed is optional.
+- **Station identity**. Set the source callsign under **CPS → General → Identity → Callsign**. Set the SSID
+  in the APRS profile and assign the profile to the channel.
+- **Location**. Use the fixed position in the APRS profile or select GPS. For a GPS beacon, wait for the pin with a
+  circle in the status bar. A valid GPS position can be used when speed data is unavailable.
 - Interval, Decay, Compress; for Smart: Slow / Fast Rate, Low / Hi Speed, Turn Angle / Slope / Time.
 - SK1 + 1 switches APRS on / off at any time. Beacons are sent as AFSK (1200 baud) in FM.
 - A bubble in the middle of the screen, over any screen, shows the beacon: a manual one (SK1 + 3, the menu's Send
@@ -772,11 +796,13 @@ One row an action with its keys (the defaults: [1](#shortcuts-on-the-main-screen
 
 ### Writing the codeplug (CPS)
 
-The OpenGD77 CPS (download it from <https://www.opengd77.com/>: see the [installation guide](installation.en.md)), Radio type **DM32/UV008**. While it reads or writes, the radio shows which part
-(channels, zones, contacts, ...) and how far. The CPS doesn't read or write the radio's settings.
+Open **OpenDMR CPS · Nahü** in desktop Chrome or Edge. With the radio unlocked on the channel screen,
+choose **Connect → Read radio**. Use **Save file** to keep a copy before editing. The **Section** selector
+replaces the sidebar in a narrow window. Click **Write radio** to send the changes back. See the
+[installation guide](installation.en.md#5-writing-the-codeplug).
 
-It writes: channels, zones, contacts, TG lists, DTMF contacts, APRS configurations, satellite keps, the DMR ID
-database (for the callers' names).
+Use the Nahü CPS for channels, zones, contacts, talk-group lists, APRS profiles, satellite keps and supported
+radio settings. OpenGD77 CPS can edit compatible codeplug data with radio type **DM32/UV008**.
 
 ### DMR ID database with places
 
@@ -805,9 +831,10 @@ Simplex (DMO); the frequency, colour code and power are set by the host. The hot
 
 ### Firmware update
 
-With OpenDMR running and the cable in: `python tools\debug\fw_update.py`. Only the changed sectors are written
-(about 35 s), the screen shows the progress, the radio restarts at the end. First install and going back to the stock
-firmware: see the README.
+Start the radio normally and leave it unlocked on the channel screen. Use **Flasher → Update OpenDMR** in
+the CPS or run `fw_update.py` with the raw `opendmr.bin` and your serial port. The updater writes changed sectors
+and restarts the radio. See the [Linux and Windows commands](installation.en.md#6-updating). For a first install
+or a radio that cannot start OpenDMR, follow the [bootloader procedure](installation.en.md#3-writing-the-firmware).
 
 ---
 
@@ -819,7 +846,8 @@ firmware: see the README.
 - P25: simplex group calls in clear only; known issues in [docs/p25.md](p25.md), section 6.
 - NXDN: NXDN48 simplex in clear only (no NXDN96, trunking or encryption); a caller shows as its ID, there is no NXDN
   ID to callsign database yet.
-- M17: simplex voice and text messages only (no other packet data, no encryption), always to ALL; the voice is duller than DMR / NXDN (Codec 2
-- YSF: DN (V/D mode 2) simplex voice only, always to ALL; VW (full rate) is shown, not played; no Wires-X, GPS, pictures or other data.
-  3200).
-- Not fully tested on the air yet: the hotspot's CW ID, satellite passes, talkaround, distance sort.
+- M17: simplex voice and text messages to ALL, with Codec 2 3200 voice and no encryption.
+- YSF: DN (V/D mode 2) simplex voice to ALL. VW (full rate) calls appear on the screen without audio.
+- Both satellite views were checked on the DM-32UV revision 6. See the [hardware and interoperability checks](../README.md#hardware-and-interoperability-checks)
+  for the tested functions. On-air testing of hotspot CW ID, satellite communication, talkaround and distance
+  sorting is still limited.
