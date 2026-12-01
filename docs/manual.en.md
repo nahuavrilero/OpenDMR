@@ -472,6 +472,9 @@ Main menu → **Messages** (with the number of unread ones): **Inbox**, **Outbox
 keeps 32 messages; when full, the oldest is replaced. A DMR channel sends DMR messages, an M17 channel M17 messages; other
 modes can't send ("A DMR or M17 channel is needed"), all receive.
 
+**APRS** opens the last 10 decoded APRS packets, newest first. Select a packet to read it. This history is
+kept in RAM until power-off, and each new packet replaces the oldest when the list is full.
+
 **Inbox / Outbox**: two lines a message: who (callsign or ID, a talk group as TG) and when (the outbox: its state, Sending /
 Sent / Delivered / Not sent), then the start of the text; unread ones have the envelope icon. ▲ ▼ select, the left key reads.
 

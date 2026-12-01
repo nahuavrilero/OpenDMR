@@ -55,6 +55,8 @@
 #include "dmr_ids.h"
 #include "sound.h"
 #include "sms.h"
+#include "aprs_rx.h"
+#include "systime.h"
 #include "dmr_sms.h"
 #include "text_entry.h"
 #include "message_box.h"
@@ -65,8 +67,10 @@
 #define BODY_TOP    LIST_VIEW_TOP
 #define BODY_BOTTOM WIDGET_BOTTOM_BAR_TOP
 #define LINES_MAX   48          // wrapped lines of a message kept
+#define READ_APRS   2
 #define ENTRY_MAX   255         // octets typed (text_entry.c)
 
+static uint32_t aprs_read_ms;
 static sms_t msg; // the message shown (512 octets: not on the UI task's stack)
 
 /* ---- shared ---- */
@@ -89,15 +93,8 @@ static void peer_of(int box, const sms_t *m, char *out, int size)
     }
 }
 
-// how long ago: "now", "5m", "3h", "2d" (no clock: "")
-static void ago(uint32_t when, char *out, int size)
+static void format_age(uint32_t s, char *out, int size)
 {
-    uint32_t now = datetime_now();
-    out[0] = 0;
-    if ((when == 0) || (now < when) || !datetime_is_valid()) {
-        return;
-    }
-    uint32_t s = now - when;
     if (s < 60) {
         snprintf(out, (size_t)size, "<1m");
     } else if (s < 3600) {
@@ -106,6 +103,16 @@ static void ago(uint32_t when, char *out, int size)
         snprintf(out, (size_t)size, "%luh", (unsigned long)(s / 3600));
     } else {
         snprintf(out, (size_t)size, "%lud", (unsigned long)(s / 86400));
+    }
+}
+
+// The ordinary inbox and outbox use the clock. APRS history uses uptime.
+static void ago(uint32_t when, char *out, int size)
+{
+    uint32_t now = datetime_now();
+    out[0] = 0;
+    if (when && now >= when && datetime_is_valid()) {
+        format_age(now - when, out, size);
     }
 }
 
@@ -344,12 +351,14 @@ static void read_enter(void *arg)
         read_index = (int)(a & 0xFF);
         read_first = 0;
     }
-    if (!sms_get(read_box, read_index, &msg)) {
-        lines = 0;
-        return;
-    }
-    if (read_box == SMS_INBOX) {
-        sms_mark_read(read_index);
+    if (read_box != READ_APRS) {
+        if (!sms_get(read_box, read_index, &msg)) {
+            lines = 0;
+            return;
+        }
+        if (read_box == SMS_INBOX) {
+            sms_mark_read(read_index);
+        }
     }
     lines = wrap(msg.text, body_font(), FB_WIDTH - (2 * WIDGET_MARGIN), line_start, line_len, LINES_MAX);
 }
@@ -357,7 +366,7 @@ static void read_enter(void *arg)
 static bool read_handle(const ui_event_t *ev)
 {
     bool sk2 = (ev->modifiers & UI_MODIFIER_SK2) != 0;
-    if (sk2_changed(ev)) {
+    if (read_box != READ_APRS && sk2_changed(ev)) {
         return true;
     }
     if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
@@ -371,7 +380,7 @@ static bool read_handle(const ui_event_t *ev)
             read_first = (read_first > 0) ? (read_first - 1) : 0;
             return true;
         }
-        if ((ev->key == UI_KEY_GREEN) && (ev->type == UI_EVENT_KEY_PRESS)) {
+        if (read_box != READ_APRS && ev->key == UI_KEY_GREEN && ev->type == UI_EVENT_KEY_PRESS) {
             if (sk2) {
                 ask_delete(read_box, read_index, true);
                 return false;
@@ -402,18 +411,27 @@ static bool read_handle(const ui_event_t *ev)
 static void read_draw(void)
 {
     char who[48], info[64], when[16];
-    peer_of(read_box, &msg, who, sizeof(who));
+    if (read_box == READ_APRS) {
+        snprintf(who, sizeof(who), "%s", msg.peer);
+    } else {
+        peer_of(read_box, &msg, who, sizeof(who));
+    }
     list_view_draw_title(who, NULL);
     text_id_t left = (read_box == SMS_OUTBOX) ? TEXT_SMS_RESEND : TEXT_SMS_REPLY;
 
-    bottom_bar_draw_soft_keys(text(sk2_held ? TEXT_UI_DELETE : left), text(TEXT_UI_BACK));
+    bottom_bar_draw_soft_keys(read_box == READ_APRS ? NULL : text(sk2_held ? TEXT_UI_DELETE : left),
+                              text(TEXT_UI_BACK));
     if (!lines && !msg.text[0]) {
         return;
     }
-    ago(msg.time, when, sizeof(when));
-    if (msg.mode == SMS_MODE_M17) {
+    if (read_box == READ_APRS) {
+        format_age((systime_get_ms() - aprs_read_ms) / 1000, when, sizeof(when));
+        snprintf(info, sizeof(info), "APRS  %s", when);
+    } else if (msg.mode == SMS_MODE_M17) {
+        ago(msg.time, when, sizeof(when));
         snprintf(info, sizeof(info), "M17  %s", when);
     } else {
+        ago(msg.time, when, sizeof(when));
         uint32_t id = (read_box == SMS_INBOX) ? msg.src : msg.dst;
         snprintf(info, sizeof(info), "DMR  %s %lu  %s", msg.group ? text(TEXT_TG) : text(TEXT_PRIVATE_CALL),
                  (unsigned long)(msg.group ? msg.dst : id), when);
@@ -688,6 +706,63 @@ static void outbox_open(void)
     ui_push(&box_screen, (void *)(uintptr_t)SMS_OUTBOX);
 }
 
+// Snapshot the list labels and sequence numbers so new packets cannot change the selected message.
+static aprs_rx_summary_t aprs_messages[APRS_RX_HISTORY_SIZE];
+static int aprs_messages_count;
+
+static int aprs_count(void)
+{
+    return aprs_messages_count;
+}
+
+static void aprs_name(int index, char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", aprs_messages[index].source);
+}
+
+static void aprs_age(int index, char *buffer, size_t size)
+{
+    format_age((systime_get_ms() - aprs_messages[index].received_ms) / 1000, buffer, (int)size);
+}
+
+static void aprs_pick(int index)
+{
+    const aprs_rx_summary_t *message = &aprs_messages[index];
+    if (aprs_rx_message(message->sequence, msg.text)) {
+        snprintf(msg.peer, sizeof(msg.peer), "%s", message->source);
+        aprs_read_ms = message->received_ms;
+        ui_push(&read_screen, (void *)(uintptr_t)((READ_APRS << 8) + 1));
+    } else {
+        // This packet has been overwritten since opening the list.
+        aprs_messages_count = aprs_rx_history(aprs_messages);
+        *ui_state() = 0;
+        ui_redraw();
+    }
+}
+
+static const ui_pick_list_t aprs_list = {
+    .title = TEXT_APRS,
+    .icon = ICONS_MAIL,
+    .count = aprs_count,
+    .name = aprs_name,
+    .value = aprs_age,
+    .pick = aprs_pick,
+    .action = TEXT_UI_SELECT,
+};
+
+static void aprs_format_count(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%d", aprs_rx_count());
+}
+
+static void aprs_open(void)
+{
+    aprs_messages_count = aprs_rx_history(aprs_messages);
+    ui_push(&pick_list_screen, (void *)&aprs_list);
+}
+
+static const ui_custom_t aprs_item = {.format = aprs_format_count, .select = aprs_open};
+
 static void write_open(void)
 {
     ui_push(&compose_screen, (void *)1);
@@ -715,6 +790,7 @@ static const ui_item_t sms_menu_items[] = {
     {TEXT_SMS_OUTBOX, ICONS_TX, UI_ITEM_CUSTOM, &outbox_item, NULL},
     {TEXT_SMS_COMPOSE, ICONS_CONTACT_ADD, UI_ITEM_CUSTOM, &write_item, NULL},
     {TEXT_SMS_PRESETS, ICONS_CHANNEL, UI_ITEM_CUSTOM, &presets_item, NULL},
+    {TEXT_APRS, ICONS_MAIL, UI_ITEM_CUSTOM, &aprs_item, NULL},
 };
 
 static const ui_list_t sms_menu = {

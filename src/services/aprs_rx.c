@@ -30,6 +30,22 @@ static struct {
 } aprs_rx_last_packet; // keep the bytes untouched for debugging
 static uint32_t missed;
 
+typedef struct {
+    aprs_rx_summary_t summary;
+    uint16_t length;
+    uint8_t payload[APRS_RX_INFO_SIZE];
+} history_packet_t;
+
+static history_packet_t history[APRS_RX_HISTORY_SIZE];
+static unsigned history_next;
+static int history_count;
+static uint32_t history_sequence;
+
+static unsigned history_slot(unsigned offset)
+{
+    return (history_next + APRS_RX_HISTORY_SIZE - 1 - offset) % APRS_RX_HISTORY_SIZE;
+}
+
 // Read the counter words over the cable with dm32dbg.py and the addresses from this build's ELF.
 enum { STARTS, START_FAILED, HALVES, MISSED, PEAK_US, AUDIO_SPAN, PACKETS };
 volatile uint32_t aprs_rx_debug[7];
@@ -44,6 +60,16 @@ static void receive_packet(const char *source, const uint8_t *payload, unsigned 
     aprs_rx_last_packet.length = (uint16_t)length;
     memcpy(aprs_rx_last_packet.source, source, source_size);
     memcpy(aprs_rx_last_packet.payload, payload, length);
+    history_packet_t *packet = &history[history_next];
+    packet->summary.sequence = ++history_sequence;
+    packet->summary.received_ms = aprs_rx_last_packet.received_ms;
+    memcpy(packet->summary.source, source, source_size);
+    packet->length = (uint16_t)length;
+    memcpy(packet->payload, payload, length);
+    history_next = (history_next + 1) % APRS_RX_HISTORY_SIZE;
+    if (history_count < APRS_RX_HISTORY_SIZE) {
+        history_count++;
+    }
     taskEXIT_CRITICAL();
     aprs_rx_debug[PACKETS]++;
 
@@ -130,6 +156,42 @@ bool aprs_rx_latest(uint16_t number, uint32_t frequency, uint8_t config, char te
     taskEXIT_CRITICAL();
     if (found) {
         aprs_rx_format(text, source, payload, length);
+    }
+    return found;
+}
+
+int aprs_rx_count(void)
+{
+    taskENTER_CRITICAL();
+    int count = history_count;
+    taskEXIT_CRITICAL();
+    return count;
+}
+
+int aprs_rx_history(aprs_rx_summary_t out[APRS_RX_HISTORY_SIZE])
+{
+    taskENTER_CRITICAL();
+    int count = history_count;
+    for (int i = 0; i < count; i++) {
+        out[i] = history[history_slot((unsigned)i)].summary;
+    }
+    taskEXIT_CRITICAL();
+    return count;
+}
+
+bool aprs_rx_message(uint32_t sequence, char text[APRS_RX_TEXT_SIZE])
+{
+    history_packet_t packet;
+
+    taskENTER_CRITICAL();
+    uint32_t offset = history_sequence - sequence;
+    bool found = offset < (uint32_t)history_count;
+    if (found) {
+        packet = history[history_slot(offset)];
+    }
+    taskEXIT_CRITICAL();
+    if (found) {
+        aprs_rx_format(text, packet.summary.source, packet.payload, packet.length);
     }
     return found;
 }

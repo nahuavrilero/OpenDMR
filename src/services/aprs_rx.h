@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define APRS_RX_HISTORY_SIZE 10
 #define APRS_RX_INFO_SIZE 256
 #define APRS_RX_TEXT_SIZE 268 // callsign and SSID, ": ", APRS information, NUL
 
@@ -15,5 +16,15 @@ void aprs_rx_stop(void);
 bool aprs_rx_active(void);
 bool aprs_rx_latest(uint16_t number, uint32_t frequency, uint8_t config, char text[APRS_RX_TEXT_SIZE],
                     uint32_t *received_ms);
+
+typedef struct {
+    uint32_t sequence;
+    uint32_t received_ms;
+    char source[10];
+} aprs_rx_summary_t;
+
+int aprs_rx_count(void);
+int aprs_rx_history(aprs_rx_summary_t out[APRS_RX_HISTORY_SIZE]); // newest first
+bool aprs_rx_message(uint32_t sequence, char text[APRS_RX_TEXT_SIZE]);
 
 #endif
