@@ -111,7 +111,7 @@ static void draw(void)
         {"OpenDM32  FreeRTOS", NULL},
     };
 
-    list_view_draw_title(text(TEXT_FIRMWARE_INFO), NULL);
+    bars_draw_title(text(TEXT_FIRMWARE_INFO), NULL);
     for (int32_t visible = 0; visible < LIST_VIEW_ROWS; visible++) {
         const list_view_row_t row = {
             .icon = ICONS_COUNT,
@@ -128,7 +128,7 @@ static void draw(void)
     draw_fill_rect(FB_WIDTH - 5, LIST_VIEW_TOP, 2, track_height, THEME_COLOUR_LINE);
     draw_fill_rect(FB_WIDTH - 5, thumb_y, 2, thumb_height, THEME_COLOUR_ACCENT);
 
-    bottom_bar_draw_soft_keys(NULL, text(TEXT_UI_BACK));
+    bars_draw_keys(NULL, text(TEXT_UI_BACK));
 }
 
 const ui_screen_t firmware_info_screen = {

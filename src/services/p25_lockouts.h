@@ -26,14 +26,23 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifndef DM32_DEBUG_COMMANDS_H
-#define DM32_DEBUG_COMMANDS_H
+#ifndef DM32_P25_LOCKOUTS_H
+#define DM32_P25_LOCKOUTS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
-// Handles a 'D' request of the cable link (cable_link.c); returns the reply length
-uint32_t debug_handle_command(volatile uint8_t *request, volatile uint8_t *reply, uint32_t reply_size);
-// Commands of the app, tried for the ones not here (app/test_link.c): the reply length, 0: not one of them
-extern uint32_t (*debug_app_command)(volatile uint8_t *request, volatile uint8_t *reply, uint32_t reply_size);
+// P25 talk groups locked out of trunk following (p25_radio.c grant_wanted()), from the idea and the code of #276: for
+// now (until power off) or for good (a custom data block), up to P25_LOCKOUTS_MAX each. A talk group is in one of the
+// two at most. Changed by the UI task only; p25_lockouts_has() is read by the receive task too.
+#define P25_LOCKOUTS_MAX 32
+
+void p25_lockouts_load(void); // at power on: the saved ones
+bool p25_lockouts_has(uint16_t tg);
+bool p25_lockouts_add(uint16_t tg, bool saved);        // into that list, out of the other; false: full, a write failed
+int p25_lockouts_count(bool saved);
+uint16_t p25_lockouts_get(bool saved, int index);       // 0: none
+bool p25_lockouts_remove(bool saved, int index);       // false: a write failed
+bool p25_lockouts_clear(void);                         // both lists; false: a write failed
 
 #endif

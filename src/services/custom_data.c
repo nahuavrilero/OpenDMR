@@ -152,6 +152,15 @@ bool custom_data_read(uint32_t type, uint8_t *data, uint32_t length)
     return (address != 0) && (header.length == length) && flash_read(BASE + address + sizeof(header), data, length);
 }
 
+bool custom_data_retype(uint32_t type, uint32_t to, uint32_t length)
+{
+    header_t header;
+    uint32_t address = find_block(type, &header, NULL);
+
+    return (address != 0) && (header.length == length) && !custom_data_find(to, NULL) &&
+           flash_write(BASE + address, (const uint8_t *)&to, sizeof(to));
+}
+
 // Where the chain of blocks stops, and why, into the debug log (a block could not be added)
 static void log_chain(void)
 {

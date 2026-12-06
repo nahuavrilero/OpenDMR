@@ -53,6 +53,7 @@
 #include "nxdn_radio.h"
 #include "m17_radio.h"
 #include "ysf_radio.h"
+#include "dstar_radio.h"
 #include "dmr_soft.h"
 #include "radio_internal.h"
 
@@ -89,6 +90,7 @@ static volatile uint8_t signal_raw = 0;
 static volatile uint8_t noise_raw = 255;
 static uint8_t samples[SIGNAL_SAMPLES];
 static uint8_t sample_index = 0;
+static bool samples_empty = true; // tuned: the next reading fills them all
 static volatile uint8_t signal_shown = 0;
 static bool analog_sample_ready;
 
@@ -315,6 +317,33 @@ static bool only_retuned(const codeplug_channel_t *next)
     return memcmp(&moved, next, sizeof(moved)) == 0;
 }
 
+void p25_follow_apply(void)
+{
+    uint32_t frequency;
+    uint32_t generation;
+    taskENTER_CRITICAL();
+    if (!rs.p25_follow_pending) {
+        taskEXIT_CRITICAL();
+        return;
+    }
+    frequency = rs.p25_follow_frequency;
+    generation = rs.p25_follow_generation;
+    rs.p25_follow_pending = false;
+    taskEXIT_CRITICAL();
+
+    if (!rs.p25_running || !rs.has_channel || rs.channel.mode != CODEPLUG_MODE_P25 ||
+        !codeplug_frequency_is_valid(frequency) || rs.is_transmitting || generation != rs.channel_gen) {
+        return;
+    }
+    if (frequency == rs.channel.rx_freq) {
+        return;
+    }
+    rs.channel.rx_freq = frequency;
+    lna(true, frequency);
+    trx_tune(frequency);
+    p25_radio_rx_retuned();
+}
+
 // The radio set up on a channel: the one asked for, or the beacon's frequency for a frame (radio_aprs.c)
 void tune_channel(const codeplug_channel_t *next, bool valid)
 {
@@ -352,6 +381,10 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         ysf_radio_stop();
         rs.ysf_running = false;
     }
+    if (rs.dstar_running) {
+        dstar_radio_stop();
+        rs.dstar_running = false;
+    }
     if (rs.dmrs_running) {
         dmr_soft_stop();
         rs.dmrs_running = false;
@@ -382,7 +415,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     // does: switched at each DMR transmission, it put a DC step and a click (to -32000) into the first 100 ms of the
     // capture, sent as a pop at the start of every transmission
     gpio_output(PIN_MIC_MUT, is_analog());
-    memset(samples, 0, sizeof(samples));
+    samples_empty = true;
     signal_shown = 0;
     if (rs.dmr_running && (!rs.has_channel || is_analog())) {
         dmr_leave();
@@ -442,6 +475,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
             ysf_radio_start();
             rs.ysf_running = true;
         }
+        // D-STAR: the same, GMSK (dstar_radio.c)
+        if (rs.channel.mode == CODEPLUG_MODE_DSTAR) {
+            dstar_radio_start();
+            rs.dstar_running = true;
+        }
         // DMR: received in software the same way (dmr_soft.c); the engine stands aside but transmits
         if ((rs.channel.mode == CODEPLUG_MODE_DMR) && dmr_soft_wanted()) {
             dmr_soft_start();
@@ -458,6 +496,15 @@ static void RAM_CODE add_sample(uint8_t signal)
 {
     uint32_t sum = 0;
 
+    // after a change of channel: the average from the first reading, not climbing from 0 (a dual watch's path, 135 ms,
+    // never got to half its signal, and each step of the climb was a UI_DATA_SIGNAL: 70 a second)
+    if (samples_empty) {
+        if ((int32_t)(xTaskGetTickCount() - settled_at) < 0) {
+            return; // the reading not settled yet (rx_settle())
+        }
+        samples_empty = false;
+        memset(samples, signal, sizeof(samples));
+    }
     samples[sample_index] = signal;
     sample_index = (uint8_t)((sample_index + 1) % SIGNAL_SAMPLES);
     for (int i = 0; i < SIGNAL_SAMPLES; i++) {
@@ -479,12 +526,20 @@ static void RAM_CODE add_sample(uint8_t signal)
 
 void radio_set_scanning(bool on)
 {
+    if (on && !rs.dual_watch) { // a scan, not the dual watch (radio_set_dual_watch() comes first)
+        radio_monitor(NULL);
+    }
     rs.is_scanning = on;
 }
 
 bool radio_is_scanning(void)
 {
     return rs.is_scanning;
+}
+
+void radio_set_dual_watch(bool on)
+{
+    rs.dual_watch = on;
 }
 
 static bool rx_beeps(void)
@@ -610,14 +665,21 @@ void dmr_signal(void)
     }
 }
 
+// The monitor on this channel (radio_monitor())
+static bool RAM_CODE monitored(void)
+{
+    return rs.monitor && (rs.channel.rx_freq == rs.monitor_freq) && (rs.channel.mode == rs.monitor_mode);
+}
+
 void RAM_CODE squelch_check(void)
 {
     uint8_t signal;
     uint8_t noise;
     bool fm = is_fm();
-    int level = fm ? squelch_level() : rssi_squelch_level();
+    bool monitor = monitored(); // held open: FM over any noise reading, AM / SSB from 0
+    int level = monitor ? (fm ? SQUELCH_OPEN : 0) : (fm ? squelch_level() : rssi_squelch_level());
     // the receive tone of the channel, unless the analog filter of the quick menu is "none" (trxAnalogFilterLevel)
-    bool tone = fm && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
+    bool tone = fm && !monitor && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
     bool open;
     bool close;
 

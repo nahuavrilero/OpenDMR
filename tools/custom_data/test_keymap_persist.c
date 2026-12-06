@@ -12,6 +12,8 @@
 #include <string.h>
 #include "flashsim.h"
 #include "custom_data.h"
+#include "extra_options.h"
+#include "p25_lockouts.h"
 #include "keymap.h"
 
 const char *text(text_id_t id) // keymap_format() only
@@ -134,6 +136,43 @@ static void dual_watch_shortcut(void)
             CHECK((zone.key == chord.key) && (zone.modifiers == chord.modifiers), "v10 migration: SK1 + 6 was taken");
         }
     }
+}
+
+static void fork_settings_migration(void)
+{
+    uint8_t saved[KEYMAP_SIZE];
+    const uint32_t old_version = 11;
+    const keymap_binding_t dual = {.key = UI_KEY_4, .modifiers = UI_MODIFIER_SK2};
+
+    flashsim_reset();
+    assert(flash_init());
+    keymap_defaults();
+    assert(keymap_save());
+    assert(custom_data_read(CUSTOM_DATA_TYPE_KEYMAP, saved, sizeof(saved)));
+    memcpy(saved, &old_version, sizeof(old_version));
+    memcpy(saved + sizeof(old_version) + KEYMAP_MONITOR * sizeof(dual), &dual, sizeof(dual));
+    assert(custom_data_write(CUSTOM_DATA_TYPE_KEYMAP, saved, sizeof(saved)));
+    restart();
+    keymap_binding_t binding = keymap_binding(KEYMAP_DUAL_WATCH);
+    CHECK(binding.key == dual.key && binding.modifiers == dual.modifiers, "v11: custom Dual Watch binding lost");
+    CHECK(keymap_binding(KEYMAP_MONITOR).key == UI_KEY_COUNT, "v11: old Dual Watch binding became Monitor");
+    CHECK(keymap_binding(KEYMAP_MONITOR_HOLD).key == UI_KEY_COUNT, "v11: Monitor hold got a default");
+
+    const uint8_t old_panel[] = {1, 7, ANALOG_PANEL_HISTORY, 0};
+    uint8_t copy[sizeof(old_panel)];
+    const uint8_t lockouts[sizeof(uint32_t) + P25_LOCKOUTS_MAX * sizeof(uint16_t)] = {1, 0, 0, 0, 42};
+    uint8_t restored[sizeof(lockouts)];
+
+    assert(custom_data_write(CUSTOM_DATA_TYPE_P25_LOCKOUTS, old_panel, sizeof(old_panel)));
+    extra_options_load();
+    CHECK(extra_options_analog_panel() == ANALOG_PANEL_HISTORY, "legacy analog panel settings lost");
+    CHECK(custom_data_read(CUSTOM_DATA_TYPE_ANALOG_PANEL, copy, sizeof(copy)) &&
+              !memcmp(copy, old_panel, sizeof(copy)), "legacy analog panel block not retagged");
+    CHECK(custom_data_write(CUSTOM_DATA_TYPE_P25_LOCKOUTS, lockouts, sizeof(lockouts)), "P25 slot still occupied");
+    extra_options_load();
+    CHECK(extra_options_analog_panel() == ANALOG_PANEL_HISTORY, "reloaded analog panel settings lost");
+    CHECK(custom_data_read(CUSTOM_DATA_TYPE_P25_LOCKOUTS, restored, sizeof(restored)) &&
+              !memcmp(restored, lockouts, sizeof(restored)), "P25 lockouts changed by panel migration");
 }
 
 /* ---- the areas ---- */
@@ -471,6 +510,7 @@ int main(void)
     CHECK(press(UI_KEY_SK1) == KEYMAP_FM_RADIO, "nothing saved: SK1 isn't FM radio");
     CHECK(keymap_binding(KEYMAP_SCAN).key == UI_KEY_UP, "nothing saved: Scan up isn't on SK1 + Up");
     dual_watch_shortcut();
+    fork_settings_migration();
 
     // The repair costs a sector write each, the break's own shared with the new block: 0x9000 - 0xF000
     fresh(&(start_t){"erases", blocks_then_zeros, false});

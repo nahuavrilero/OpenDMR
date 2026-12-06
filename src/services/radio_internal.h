@@ -86,9 +86,13 @@ typedef struct {
     bool has_channel;
     bool dmr_running;              // the modem and the FD6818 in DMR (DMR, P25, NXDN channels)
     bool p25_running;              // the P25 receiver runs (p25_radio.c)
+    volatile bool p25_follow_pending;
+    volatile uint32_t p25_follow_frequency;
+    volatile uint32_t p25_follow_generation;
     bool nxdn_running;             // the NXDN receiver runs (nxdn_radio.c)
     bool m17_running;              // the M17 receiver runs (m17_radio.c)
     bool ysf_running;              // the YSF receiver runs (ysf_radio.c)
+    bool dstar_running;            // the D-STAR receiver runs (dstar_radio.c)
     bool dmrs_running;             // the DMR receiver in software runs (dmr_soft.c)
     volatile bool is_transmitting;
     // The backend of each kind of transmission: the PTT's is the channel's (apply_channel(), never while
@@ -99,6 +103,11 @@ typedef struct {
     volatile bool has_carrier;     // FM: the noise under the squelch level
     volatile bool speaker_open;    // the squelch open: the carrier, and the tone if one is set
     volatile bool is_scanning;     // the UI scans (radio_set_scanning())
+    volatile bool dual_watch;      // the scan is the dual watch's (radio_set_dual_watch()): P25 trunk following too
+    // The monitor (radio_monitor()): the squelch of this frequency and mode held open, its tone not checked
+    volatile bool monitor;
+    uint32_t monitor_freq;
+    uint8_t monitor_mode;
 
     // The speaker amplifier: on while one of them needs it (the FM broadcast receiver's audio goes straight to it)
     volatile bool audio_needs_amp;     // a received signal plays
@@ -127,6 +136,7 @@ void squelch_close(void);
 void receive_on(void);
 void apply_channel(void);
 void tune_channel(const codeplug_channel_t *next, bool valid);
+void p25_follow_apply(void);
 bool rx_noise_busy(void);
 void rx_settle(uint32_t ms);
 void rx_beep_cancel(void);

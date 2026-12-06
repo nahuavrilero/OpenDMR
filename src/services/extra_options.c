@@ -41,8 +41,12 @@
 
 #define ADDRESS 0x6140
 #define MAGIC   0x3154504F // "OPT1"
+// Where the APRS "Send via" was until 0.10.3: bits 1..2, the 2nd one shared with EXTRA_OPTION_HIDE_RECENT_CALLERS
+#define OLD_APRS_VIA_MASK (3UL << 1)
+#define LEGACY_ANALOG_PANEL_ARCHIVE 0x44548009 // keep a legacy duplicate out of the P25 slot
 
 typedef extra_options_block_t block_t;
+_Static_assert(sizeof(block_t) == 16, "aprs_via is the padding byte of before: the block keeps its size");
 
 static block_t block;
 static struct {
@@ -50,12 +54,33 @@ static struct {
     uint8_t configured; // sections explicitly set in the CPS
     uint8_t visible;
     uint8_t reserved;
-} analog_panel; // "DT" 9, independent of OPT1
+} analog_panel; // independent of OPT1
 
 static uint32_t gateway_decode(void)
 {
     return ((uint32_t)block.aprs_gateway[0] << 16) | ((uint32_t)block.aprs_gateway[1] << 8) |
            (uint32_t)block.aprs_gateway[2];
+}
+
+static void load_analog_panel(void)
+{
+    // Type 9 was a four-byte analog panel block in the fork. Upstream uses it for the larger P25 lockout list.
+    uint8_t old[sizeof(analog_panel)];
+    bool current = custom_data_read(CUSTOM_DATA_TYPE_ANALOG_PANEL, (uint8_t *)&analog_panel, sizeof(analog_panel)) &&
+                   (analog_panel.version == 1);
+
+    if (!current) {
+        analog_panel.configured = 0;
+    }
+    if (custom_data_read(CUSTOM_DATA_TYPE_P25_LOCKOUTS, old, sizeof(old)) && (old[0] == 1)) {
+        bool has_new = custom_data_find(CUSTOM_DATA_TYPE_ANALOG_PANEL, NULL) != 0;
+        uint32_t to = has_new ? LEGACY_ANALOG_PANEL_ARCHIVE : CUSTOM_DATA_TYPE_ANALOG_PANEL;
+
+        if (!has_new) {
+            memcpy(&analog_panel, old, sizeof(analog_panel));
+        }
+        (void)custom_data_retype(CUSTOM_DATA_TYPE_P25_LOCKOUTS, to, sizeof(old));
+    }
 }
 
 void extra_options_load(void)
@@ -67,11 +92,16 @@ void extra_options_load(void)
         block.aprs_gateway[0] = (uint8_t)(APRS_DMR_GATEWAY_DEFAULT >> 16);
         block.aprs_gateway[1] = (uint8_t)(APRS_DMR_GATEWAY_DEFAULT >> 8);
         block.aprs_gateway[2] = (uint8_t)APRS_DMR_GATEWAY_DEFAULT;
+        block.aprs_via = APRS_VIA_AFSK;
+    } else if (block.aprs_via > APRS_VIA_BOTH) {
+        // A block before aprs_via: the value as read until 0.10.3, from bits 1..2. The bits stay as they are, so the
+        // recent callers (bit 2) are shown or hidden as before; from now on the two are apart.
+        uint8_t via = (uint8_t)((block.bits & OLD_APRS_VIA_MASK) >> 1);
+
+        block.aprs_via = (via <= APRS_VIA_BOTH) ? via : APRS_VIA_AFSK;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
-    if (!custom_data_read(CUSTOM_DATA_TYPE_ANALOG_PANEL, (uint8_t *)&analog_panel, sizeof(analog_panel)) ||
-        (analog_panel.version != 1)) {
-        analog_panel.configured = 0;
-    }
+    load_analog_panel();
 }
 
 bool extra_option(uint32_t bit)
@@ -114,21 +144,16 @@ void extra_options_set_block(const extra_options_block_t *copy)
 
 uint8_t extra_options_aprs_via(void)
 {
-    uint8_t via = (uint8_t)((block.bits & APRS_VIA_MASK) >> 1);
-
-    return (via <= APRS_VIA_BOTH) ? via : APRS_VIA_AFSK;
+    return (block.aprs_via <= APRS_VIA_BOTH) ? block.aprs_via : APRS_VIA_AFSK;
 }
 
 void extra_options_set_aprs_via(uint8_t via)
 {
-    uint32_t bits;
-
     if (via > APRS_VIA_BOTH) {
         via = APRS_VIA_AFSK;
     }
-    bits = (block.bits & ~APRS_VIA_MASK) | ((uint32_t)via << 1);
-    if (bits != block.bits) {
-        block.bits = bits;
+    if (via != block.aprs_via) {
+        block.aprs_via = via;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }

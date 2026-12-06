@@ -31,8 +31,8 @@
 | `freertos/`、`freertos/portable/CK803/` | 内核 | FreeRTOS 内核、CK803 移植层 |
 | `config/` | 配置 | FreeRTOSConfig.h |
 | `hal/` | 硬件抽象 | hw.h（寄存器、引脚）、hal.h（函数）、clock、gpio（含开机时的引脚设置）、delay、irq（中断表、异常）、systick（FreeRTOS 节拍）、newlib（libc 的系统调用）、util.h |
-| `drivers/` | 驱动 | panel（屏幕初始化、总线和总线锁）、framebuffer（帧缓冲 → 屏幕，只送变化的部分）、uart、spi0、flash（25Q128，7 MB 窗口）、adc、rtc（I2C2）、keys（键盘、侧键、PTT）、rotary、leds、backlight |
-| `graphics/`、`graphics/fonts/`、`graphics/themes/` | 图形 | font（西文字体）、font_cjk（中文字库，第 5 步）、draw（图元）、icons、theme（主题 → 16 色调色板，自动按时间选深浅）、themes（一个主题一个文件，themes.c 登记）、字体数据 |
+| `drivers/` | 驱动 | panel（屏幕初始化、总线和总线锁）、framebuffer（真彩，按 64 行一条分 5 条画，每条只送变化的部分）、uart、spi0、flash（25Q128，7 MB 窗口）、adc、rtc（I2C2）、keys（键盘、侧键、PTT）、rotary、leds、backlight |
+| `graphics/`、`graphics/fonts/`、`graphics/themes/` | 图形 | font（西文字体）、font_cjk（中文字库，第 5 步）、draw（图元）、icons、theme（主题的各种颜色，自动按时间选深浅）、themes（一个主题一个文件，themes.c 登记）、字体数据 |
 | `ui/` | 界面框架 | ui（事件、UI 任务、界面栈，见 [ui-design.md](ui-design.md) 第 6 节）、list（表描述的列表界面，各菜单记住位置）、codeplug_text（GB2312 名字 → UTF-8） |
 | `ui/text/` | 文字 | text.h / text_en.c / text_keys.c 由 `tools/text/gen_text.py` 从 en.json 生成；别的语言来自 CPS 写入的语言文件（services/language.c） |
 | `ui/widgets/` | 界面 | 控件：status_bar、channel_panel、bottom_bar（含软键条）、s_meter、list_view；其余控件随界面搬入 |
@@ -102,7 +102,7 @@ FreeRTOS 数字越大优先级越高。原 uC/OS 是数字越小越高：主任�
 | 声码器 / 升级区 | 0x00044400 ~ 0x00056F24（74.8 KB，`ckcpu.ld` 的 `__update_area_start/end`） | 我们的声码器（`.vocoder_overlay`），第一次 DMR 编解码时 `vocoder_sync()` 从 Flash 拷入；不支持原厂编解码器。声码器占 53.4 KB：编码器代码（放 RAM 是为了避开 Flash 总线干扰话筒）、常用的表（`AMBE_RAM_DATA`，`.vocoder_rodata`）、编解码状态；解码器代码留在有缓存的 Flash 里，那样更快 |
 | 升级程序 | 0x00044400 | 数据线升级时由固件里的装载器放到这里运行（见第 8 节），这时收发已停 |
 
-RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的高水位来定（`uxTaskGetStackHighWaterMark`）。g_top_irqstack 到 0x44400 之间是空的，写频线调试工具（跳板、大栈）用它：2026-11-18 的发行版约 29.8 KB。调试用的记录和测试函数（话筒电平、P25 监听 / 抓取 / 发射日志 / 发射测试、NXDN 鉴频抓取、DMR 发射跟踪、声码器测速，约 26 KB）只在 `make DEBUG=1` 里完整保留，发行版里记录只留 1 条，测试函数不链接；`tools/debug` 里对应的工具要用调试版。
+RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的高水位来定（`uxTaskGetStackHighWaterMark`）。g_top_irqstack 到 0x44400 之间是空的，写频线调试工具（跳板、大栈，声码器测速约要 6.6 KB）用它：0.10.4（2026-12-02）的发行版约 4.5 KB。调试用的记录和测试函数（约 26 KB）一次放不下，按组编译，组名逗号分开（`make DEBUG=1` 会停下并列出各组）。mic、p25、modem 三组一起放不下，mic 加 modem 再开 RX_CAPTURE 也放不下，其余组合都能链接：`make DEBUG=mic`（话筒电平）、`p25`（P25 监听和延迟日志）、`modem`（P25 抓取 / 发射日志 / 发射测试、NXDN 鉴频抓取）、`vocoder`（声码器测速）、`dmr`（DMR 发射跟踪），例如 `make DEBUG=mic,p25`。发行版里记录只留 1 条，测试函数不链接；`tools/debug` 里对应的工具要用含该组的调试版。调试版为了放得下，不留 16 KB 的语言槽（`services/language.c`）：只有英文，`DEBUG_LANG=zh` 再把一种语言编进程序闪存（语言文件来自 va3bpf/opendmr-languages）。`make check-configs` 编译常用的几种配置（Makefile 的 CONFIGS），确认都还能链接，并打印各自剩下的内存。
 
 **代码放 RAM 还是 Flash**（2026-11-06 实测）：RAM 只有一个端口，取指令要等数据访问，所以小循环在有缓存的 Flash 里反而更快（解码器 2.13 ms 对 2.48 ms）；但随机查的大表放 Flash 很慢（缓存装不下），要放 RAM。例外是 DMR 编码器的代码：放 Flash 时发射的话音变差，Flash 总线活动串进了话筒。
 
@@ -112,7 +112,7 @@ RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的�
 
 1. **FM 音频不走 HR_C7000 基带，和原厂一样**：接收时音频开关 0x2F（引脚表 "Switch audio PWM/FD6818"）拉高，喇叭直接接 FD6818 的音频输出；发射时只用 FD6818 自己的话筒通路，基带不开 FM 发射（FM_PTT = 0）。音频一旦经过基带（codec ADC、DAC），CPU、Flash、LCD 的总线活动和 GPS 模块的干扰都会被听到——原固件上"总线活动会被听到"的所有问题都是这个原因（2026-11-04，靠给原厂固件打补丁读出它收发时的寄存器才找到）。按原厂走以后，不需要为降噪把代码放进 RAM、限制刷屏或在发射时固定 LCD 数据线，这些都已撤掉并逐项试听过。
 2. **DMR 发射时注意 LCD 的 DB6/DB7**：这两根线的焊球紧挨着 Codec 的话筒输入（A12/B12）。DMR 的话筒经过 Codec，原固件在 FM 发射时听到过它们翻转的咔声（当时 FM 也错走了 Codec）。做 DMR 发射时实测，需要的话从 git 历史取回固定这两根线的做法（6a855ea 之前的 `fb_hold_data_lines_begin/end`）。
-3. **屏幕送什么只由帧缓冲决定**：界面每次完整重画，由帧缓冲比较出哪些地方变了再送；界面代码不记录“哪里要重画”。
+3. **屏幕送什么只由帧缓冲决定**：界面每次完整重画，由帧缓冲比较出哪些地方变了再送；界面代码不记录“哪里要重画”。屏幕按条带画，一帧调用 5 次 `draw()`，所以 `draw()` 只画不改状态（`docs/ui-design.md`）。
 4. **HR_C7000 中断里不能等节拍**。
 5. **写频线上的请求会屏蔽 PTT 1 秒**（`cpsLinkBusy`）：线上的字节会被误读成耳机插孔的 PTT。调试时不要持续轮询。
 6. **FD6818 在 DMR 下寄存器 0x43 = 0x4048**，接收音量用工厂校准值等，见 `firmware/dh4570_IAP` 各处注释和提交记录。
