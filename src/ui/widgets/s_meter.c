@@ -39,7 +39,6 @@
 #define SEGMENTS          13 // the scale's steps: S1 - S9, +10 - +40 dB
 #define UNLIT_ALPHA_DARK  2  // of FB_ALPHA_OPAQUE: the bar beyond the reading
 #define UNLIT_ALPHA_LIGHT 2
-#define FULL_BAR          12
 #define COMPACT_READING 70 // width of the reading in the compact form
 
 // The usual scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. With no antenna the receiver reads -140 dBm (VHF) and
@@ -68,16 +67,14 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
     const int32_t bar_x = WIDGET_MARGIN + (data->compact ? COMPACT_READING : 0);
     const int32_t width = FB_WIDTH - WIDGET_SAFE - bar_x;
     // compact: as high as the reading's capitals and digits beside it (roboto20: 14 rows from 5 below the top)
-    const int32_t full_bar_height = data->bar_height ? data->bar_height : FULL_BAR;
-    const int32_t bar_height = data->compact ? 8 : full_bar_height;
-    const int32_t height = data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT + full_bar_height - FULL_BAR;
+    const int32_t bar_height = (data->compact ? 8 : 12);
     const int32_t bar_y = y + (data->compact ? 8 : 30); // compact: on the reading's caps
     char reading[12];
 
-    if (!fb_strip_hits(y, y + height)) {
+    if (!fb_strip_hits(y, y + (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT))) {
         return;
     }
-    draw_fill_rect(0, y, FB_WIDTH, height, THEME_COLOUR_BACKGROUND);
+    draw_fill_rect(0, y, FB_WIDTH, (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT), THEME_COLOUR_BACKGROUND);
 
     if (!data->active) {
         return;

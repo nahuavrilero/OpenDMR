@@ -31,10 +31,10 @@
  * satellites.png). The predictions are services/satellite.c, from the keps in the codeplug and the location of the
  * settings.
  *
- *   - the coming passes of all the satellites in time order: UP / DOWN move, the left key opens one, # filters by
- *     maximum elevation above 40 degrees;
- *   - a pass: polar track, azimuth / elevation / maximum, the Doppler corrected frequencies of one kind (the
- *     left key: voice, APRS, other); DOWN toggles the signal view, * shows the passes of the satellite;
+ *   - the coming passes in time order: UP / DOWN move, the left key opens one, # filters by maximum elevation;
+ *   - a pass: polar track (done solid, to come dotted), the satellite now, azimuth / elevation / maximum, the Doppler
+ *     corrected frequencies of one kind (the left key: voice, APRS, other); DOWN toggles the signal view,
+ *     * shows the passes of the satellite;
  *   - the passes of the satellite, one at a time (UP / DOWN, LEFT / RIGHT, the rotary); * back to the pass.
  *   The right key goes back to the list, from the list out (held: home).
  *
@@ -56,6 +56,7 @@
 #include "battery.h"
 #include "datetime.h"
 #include "satellite.h"
+#include "extra_options.h"
 #include "gps_screen.h"
 #include "list_screen.h"
 #include "satellite_screen.h"
@@ -67,8 +68,7 @@
 #define PREDICT_MS     10   // a prediction step each, while predicting
 #define PREDICT_BUDGET 100  // positions a step
 #define REFRESH_MS     1000 // then: the countdowns, the passes that end
-#define PASS_ELEVATION_MIN 40
-#define FILTER_BUDGET      2 // pass maxima per timer event
+#define FILTER_BUDGET    2    // uncached maxima per timer event
 #define PROGRESS_X     (WIDGET_SAFE + 6) // under the text of list_view_draw_text()
 #define PROGRESS_Y     88
 #define PROGRESS_H     10
@@ -77,7 +77,7 @@
 #define POLAR_R        54
 #define TRACK_STEP_S   20
 #define LOOK_X         132
-#define IN_PASS_Y      62  // the "in pass" tag, over the azimuth
+#define IN_PASS_Y        62
 #define IN_PASS_H      22
 #define FREQ_CARD_Y    200 // RX and TX on slim cards, as the channel screen's
 #define FREQ_CARD_H    24
@@ -85,9 +85,11 @@
 #define FREQ_IN_X      (WIDGET_SAFE + CARD_EDGE + 8) // the text in a card, after its colour edge
 #define FREQ_LABEL_W   26                            // the frequency after "RX" / "TX"
 #define CHIPS_Y        256 // the tone, the squelch
-#define SIGNAL_VIEW_DBM_Y   90
-#define SIGNAL_VIEW_METER_Y 152
-#define SIGNAL_VIEW_FREQ_Y  239
+#define SIGNAL_READING_Y 55
+#define SIGNAL_METER_Y   100
+#define SIGNAL_LOOK_Y    167
+#define SIGNAL_LOOK_H    33
+#define SIGNAL_FREQ_Y    201
 #define ENTRIES_MAX    (SATELLITE_MAX * SATELLITE_PASSES)
 #define RETUNE_10HZ    50   // the receive frequency set again when this much off (500 Hz)
 #define SQL_DEFAULT    10   // the main firmware's satellite channel
@@ -114,7 +116,7 @@ static bool predicted;
 static int predicted_shown;
 static view_t view;
 static bool signal_view;
-static bool high_passes_only;
+static bool filter_on;
 static bool filter_pending;
 static int selected; // in the list
 static int sat;      // the pass and passes views
@@ -160,10 +162,13 @@ static void build_entries(void)
     if (filter_pending) {
         return;
     }
+    int threshold = extra_options_sat_elevation();
+
     for (int s = 0; s < satellite_count(); s++) {
         for (int p = 0; p < satellite_pass_count(s); p++) {
             const satellite_pass_t *pass = satellite_pass(s, p);
-            if (high_passes_only && (pass->max_elevation <= PASS_ELEVATION_MIN)) {
+
+            if (filter_on && (pass->max_elevation <= threshold)) {
                 continue;
             }
             uint32_t aos = pass->aos;
@@ -182,24 +187,29 @@ static void build_entries(void)
     }
 }
 
-// Compute uncached maxima in batches so the UI can still handle keys while filtering.
+// Compute uncached maxima in batches, so an initial filter can still handle keys.
 static bool filter_more(void)
 {
     int remaining = FILTER_BUDGET;
 
     for (int s = 0; s < satellite_count(); s++) {
         for (int p = 0; p < satellite_pass_count(s); p++) {
-            if (satellite_pass(s, p)->max_elevation >= 0) {
-                continue;
+            if (satellite_pass(s, p)->max_elevation < 0) {
+                if (remaining == 0) {
+                    return true;
+                }
+                (void)satellite_max_elevation(s, p);
+                remaining--;
             }
-            if (remaining == 0) {
-                return true;
-            }
-            satellite_max_elevation(s, p);
-            remaining--;
         }
     }
     return false;
+}
+
+static void update_list(void)
+{
+    filter_pending = filter_on && filter_more();
+    build_entries();
 }
 
 // The pass shown in the pass views: found again by its start (the passes that ended were dropped); -1: none
@@ -223,7 +233,7 @@ static void enter(void *arg)
         tuned = false; // the radio on the home screen's channel until a pass is opened
         view = VIEW_LIST;
         selected = 0;
-        high_passes_only = false;
+        filter_on = false;
         filter_pending = false;
         freq_kind = SATELLITE_FREQ_VOICE;
         has_clock = datetime_is_valid();
@@ -237,7 +247,10 @@ static void enter(void *arg)
         }
     }
     if (has_clock && has_location && (satellite_count() > 0)) {
-        ui_timer_start(predicted ? REFRESH_MS : PREDICT_MS);
+        if (predicted && (view == VIEW_LIST)) {
+            update_list();
+        }
+        ui_timer_start((predicted && !filter_pending) ? REFRESH_MS : PREDICT_MS);
     }
 }
 
@@ -249,7 +262,9 @@ static bool timer(void)
     if (!predicted && was) {
         predicted = true; // a satellite predicted further after a pass ended: the list stays
     }
-    filter_pending = predicted && (view == VIEW_LIST) && high_passes_only && filter_more();
+    if (predicted && (view == VIEW_LIST)) {
+        update_list();
+    }
     ui_timer_start((predicted && !filter_pending) ? REFRESH_MS : PREDICT_MS);
     if (predicted && (view == VIEW_PASS)) {
         tune(false);
@@ -361,9 +376,9 @@ static bool handle(const ui_event_t *ev)
     }
     if (!predicted || (view == VIEW_LIST)) {
         if (predicted && press && (ev->key == UI_KEY_HASH)) {
-            high_passes_only = !high_passes_only;
-            filter_pending = high_passes_only;
+            filter_on = !filter_on;
             selected = 0;
+            update_list();
             ui_timer_start(filter_pending ? PREDICT_MS : REFRESH_MS);
             return true;
         }
@@ -382,10 +397,8 @@ static bool handle(const ui_event_t *ev)
     // The pass views: the right key back to the list
     if ((ev->type == UI_EVENT_KEY_RELEASE) && (ev->key == UI_KEY_RED) && !ev->long_press) {
         view = VIEW_LIST;
-        if (high_passes_only) {
-            filter_pending = true;
-            ui_timer_start(PREDICT_MS);
-        }
+        update_list();
+        ui_timer_start(filter_pending ? PREDICT_MS : REFRESH_MS);
         return true;
     }
     if ((ev->type == UI_EVENT_KEY_LONG) && (ev->key == UI_KEY_RED)) {
@@ -476,13 +489,16 @@ static void draw_predicting(void)
 static void draw_list(void)
 {
     uint32_t now = datetime_now();
-    char position[16];
-    char filter[16];
+    char position[24];
+    int top = (selected / LIST_VIEW_ROWS2) * LIST_VIEW_ROWS2;
+    int n = (entry_count > 0) ? (selected + 1) : 0;
 
-    build_entries();
-    const int top = (selected / LIST_VIEW_ROWS2) * LIST_VIEW_ROWS2;
-    snprintf(position, sizeof(position), "%d/%d", (entry_count > 0) ? (selected + 1) : 0, entry_count);
-    bars_draw_title(text(TEXT_SATELLITE), filter_pending ? NULL : position);
+    if (filter_on) {
+        snprintf(position, sizeof(position), ">%u°   %d/%d", (unsigned)extra_options_sat_elevation(), n, entry_count);
+    } else {
+        snprintf(position, sizeof(position), "%d/%d", n, entry_count);
+    }
+    bars_draw_title(text(TEXT_SATELLITE), position);
 
     if (entry_count == 0) {
         list_view_draw_text(text(filter_pending ? TEXT_PREDICTING : TEXT_LIST_EMPTY), NULL, THEME_COLOUR_TEXT_LABEL);
@@ -512,10 +528,6 @@ static void draw_list(void)
         list_view_draw_row2(LIST_VIEW_TOP + (row * LIST_VIEW_ROW2_HEIGHT), &data);
     }
     bars_draw_keys((entry_count > 0) ? text(TEXT_UI_SELECT) : NULL, text(TEXT_UI_BACK));
-    snprintf(filter, sizeof(filter), "# >%d°", PASS_ELEVATION_MIN);
-    const int32_t filter_y = WIDGET_BOTTOM_BAR_TOP + (FB_HEIGHT - WIDGET_BOTTOM_BAR_TOP - font_roboto17.line_height) / 2;
-    draw_text(FB_WIDTH / 2, filter_y, filter, &font_roboto17, FONT_ALIGN_CENTER,
-              high_passes_only ? THEME_COLOUR_ACCENT : THEME_COLOUR_PANEL_LABEL);
 }
 
 // The track's points on the polar plot, worked out once for a pass: each draw (every second, and at each signal
@@ -578,20 +590,6 @@ static void draw_look_value(int32_t y, text_id_t label, const char *value)
     draw_text(LOOK_X + 40, y, value, &font_roboto22, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
 }
 
-static void draw_dbm(int dbm, bool valid)
-{
-    char reading[12] = "--";
-
-    if (valid) {
-        snprintf(reading, sizeof(reading), "%d", dbm);
-    }
-    const int32_t unit_width = font_text_width(&font_roboto20, "dBm");
-    const int32_t unit_x = (FB_WIDTH + font_text_width(&font_roboto44_bold, reading) + 8 - unit_width) / 2;
-    draw_text(unit_x - 8, SIGNAL_VIEW_DBM_Y, reading, &font_roboto44_bold, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT);
-    draw_text(unit_x, SIGNAL_VIEW_DBM_Y + font_roboto44_bold.ascent - font_roboto20.ascent, "dBm", &font_roboto20,
-              FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
-}
-
 // The time and the satellite's look of the frame: worked out once a frame (SGP4, a few ms), not for each strip of it
 // (ui.c), so the strips also agree
 static uint32_t pass_frame_look(satellite_look_t *out)
@@ -641,6 +639,39 @@ static void draw_freq_card(int32_t y, bool tx, uint32_t hz, uint32_t base)
               THEME_COLOUR_TEXT_DIM);
 }
 
+// The alternate view keeps the same header and frequency cards, with room for the full S meter.
+static void draw_pass_signal(const satellite_look_t *look, bool in_pass, int maximum, const s_meter_data_t *meter,
+                             int dbm)
+{
+    static const text_id_t labels[] = {TEXT_AZIMUTH, TEXT_ELEVATION, TEXT_MAXIMUM};
+    const int angles[] = {look->azimuth, look->elevation, maximum};
+    const bool available[] = {in_pass, in_pass, maximum >= 0};
+    const int32_t left = WIDGET_SAFE + 8;
+    const int32_t column = (FB_WIDTH - (2 * left)) / 3;
+    char value[16];
+
+    if (meter->active) {
+        snprintf(value, sizeof(value), "%d dBm", dbm);
+    } else {
+        snprintf(value, sizeof(value), "-- dBm");
+    }
+    draw_text(FB_WIDTH / 2, SIGNAL_READING_Y, value, &font_roboto32_bold, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT);
+    s_meter_draw(SIGNAL_METER_Y, meter);
+
+    card_draw(SIGNAL_LOOK_Y, SIGNAL_LOOK_Y + SIGNAL_LOOK_H, CARD_RADIUS_SLIM, false, 0);
+    for (int i = 0; i < 3; i++) {
+        int32_t x = left + (i * column);
+
+        draw_text_fitted(x, SIGNAL_LOOK_Y + 2, text(labels[i]), &font_roboto14, column - 6, THEME_COLOUR_TEXT_LABEL);
+        if (available[i]) {
+            snprintf(value, sizeof(value), "%d°", angles[i]);
+        } else {
+            snprintf(value, sizeof(value), "--");
+        }
+        draw_text(x, SIGNAL_LOOK_Y + 14, value, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+    }
+}
+
 static void draw_pass(void)
 {
     // As the main firmware: "Voice", "APRS", "CW Rx"
@@ -652,23 +683,13 @@ static void draw_pass(void)
     int p = shown_pass();
     const satellite_pass_t *pass = (p >= 0) ? satellite_pass(sat, p) : NULL;
     bool in_pass = pass && (now >= pass->aos) && (now <= pass->los);
-    s_meter_data_t meter = {.bar_height = 32};
     char buffer[40];
     char d[16];
     int32_t cx = WIDGET_SAFE;
 
-    // Use the receiver's reading even with the squelch closed, once it has a sample on the selected frequency.
-    meter.active = signal_view && tuned && (radio_rx_frequency() == channel.rx_freq) && !radio_is_transmitting() &&
-                   (radio_signal() != 0);
-    const int dbm = meter.active ? radio_signal_dbm() : 0;
-    if (meter.active) {
-        s_meter_set_signal(&meter, dbm);
-        meter.open = radio_is_receiving();
-    }
+    draw_status("SAT", kind_name, in_pass);
 
-    draw_status("SAT", signal_view ? text(TEXT_RSSI) : kind_name, in_pass);
-
-    // The header line: the name, the time left in the pass or the time to it; in the pass a tag over the azimuth
+    // The header line: the name, the time left in the pass or the time to it.
     if (pass) {
         if (in_pass) {
             format_duration(d, sizeof(d), (int32_t)(pass->los - now));
@@ -686,47 +707,53 @@ static void draw_pass(void)
     }
     header_line_draw(HEADER_LINE_Y, satellite_name(sat), buffer);
 
+    int maximum = pass ? satellite_max_elevation(sat, p) : -1;
+    s_meter_data_t meter = {0};
+
     if (signal_view) {
-        bars_draw_keys(kind_name, text(TEXT_UI_BACK));
-        draw_dbm(dbm, meter.active);
-        s_meter_draw(SIGNAL_VIEW_METER_Y, &meter);
-        if (tuned) {
-            snprintf(buffer, sizeof(buffer), "%s  %lu.%04lu MHz", text(TEXT_UI_RX),
-                     (unsigned long)(channel.rx_freq / 100000), (unsigned long)((channel.rx_freq % 100000) / 10));
-            draw_text(WIDGET_MARGIN, SIGNAL_VIEW_FREQ_Y, buffer, &font_roboto20, FONT_ALIGN_LEFT,
-                      THEME_COLOUR_TEXT_SECOND);
+        meter.active =
+            tuned && (radio_rx_frequency() == channel.rx_freq) && !radio_is_transmitting() && (radio_signal() != 0);
+        int dbm = meter.active ? radio_signal_dbm() : 0;
+
+        if (meter.active) {
+            meter.open = radio_is_receiving();
+            s_meter_set_signal(&meter, dbm);
         }
-        return;
-    }
+        draw_pass_signal(&look, in_pass, maximum, &meter, dbm);
+    } else {
+        // Polar plot: the track, the satellite now
+        gps_screen_draw_sky(POLAR_CX, POLAR_CY, POLAR_R, false);
+        if (pass) {
+            draw_track(pass, now);
+            if (in_pass) {
+                int32_t px;
+                int32_t py;
 
-    // Polar plot: the track, the satellite now
-    gps_screen_draw_sky(POLAR_CX, POLAR_CY, POLAR_R, false);
-    if (pass) {
-        draw_track(pass, now);
-        if (in_pass) {
-            int32_t px;
-            int32_t py;
-
-            gps_screen_sky_point(POLAR_CX, POLAR_CY, POLAR_R, look.azimuth, look.elevation, &px, &py);
-            draw_fill_circle(px, py, 5 * 4, THEME_COLOUR_RX);
+                gps_screen_sky_point(POLAR_CX, POLAR_CY, POLAR_R, look.azimuth, look.elevation, &px, &py);
+                draw_fill_circle(px, py, 5 * 4, THEME_COLOUR_RX);
+            }
         }
-    }
 
-    // Azimuth, elevation now, maximum of the pass
-    snprintf(buffer, sizeof(buffer), "%d°", look.azimuth);
-    draw_look_value(92, TEXT_AZIMUTH, in_pass ? buffer : "--");
-    snprintf(buffer, sizeof(buffer), "%d°", look.elevation);
-    draw_look_value(120, TEXT_ELEVATION, in_pass ? buffer : "--");
-    if (pass) {
-        snprintf(buffer, sizeof(buffer), "%d°", satellite_max_elevation(sat, p));
-        draw_look_value(148, TEXT_MAXIMUM, buffer);
+        // Azimuth, elevation now, maximum of the pass
+        snprintf(buffer, sizeof(buffer), "%d°", look.azimuth);
+        draw_look_value(92, TEXT_AZIMUTH, in_pass ? buffer : "--");
+        snprintf(buffer, sizeof(buffer), "%d°", look.elevation);
+        draw_look_value(120, TEXT_ELEVATION, in_pass ? buffer : "--");
+        if (pass) {
+            snprintf(buffer, sizeof(buffer), "%d°", maximum);
+            draw_look_value(148, TEXT_MAXIMUM, buffer);
+        }
     }
 
     // The frequencies corrected for the Doppler shift on their cards
     const satellite_freq_t *nominal = satellite_freq(sat, freq_kind);
 
-    draw_freq_card(FREQ_CARD_Y, false, look.rx_hz[freq_kind], nominal->rx_hz);
-    draw_freq_card(FREQ_CARD_Y + FREQ_CARD_H + FREQ_CARD_GAP, true, look.tx_hz[freq_kind], nominal->tx_hz);
+    int32_t freq_y = signal_view ? SIGNAL_FREQ_Y : FREQ_CARD_Y;
+
+    draw_freq_card(freq_y, false, look.rx_hz[freq_kind], nominal->rx_hz);
+    if (!signal_view || (nominal->tx_hz != 0)) {
+        draw_freq_card(freq_y + FREQ_CARD_H + FREQ_CARD_GAP, true, look.tx_hz[freq_kind], nominal->tx_hz);
+    }
 
     // The chips: the satellite's tone, the squelch a moment after a change (the knob, LEFT / RIGHT)
     if ((nominal->tx_ctcss != 0) && (nominal->tx_ctcss != 0xFFFF) && ((nominal->tx_ctcss & 0x8000) == 0)) {

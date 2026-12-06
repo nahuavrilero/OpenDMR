@@ -44,6 +44,10 @@
 // Where the APRS "Send via" was until 0.10.3: bits 1..2, the 2nd one shared with EXTRA_OPTION_HIDE_RECENT_CALLERS
 #define OLD_APRS_VIA_MASK (3UL << 1)
 #define LEGACY_ANALOG_PANEL_ARCHIVE 0x44548009 // keep a legacy duplicate out of the P25 slot
+// Bits 8..14 of OPT1 were unused. Zero in older settings means the default; otherwise store degrees + 1.
+#define SAT_ELEVATION_SHIFT   8
+#define SAT_ELEVATION_MASK    (0x7FUL << SAT_ELEVATION_SHIFT)
+#define SAT_ELEVATION_DEFAULT 40
 
 typedef extra_options_block_t block_t;
 _Static_assert(sizeof(block_t) == 16, "aprs_via is the padding byte of before: the block keeps its size");
@@ -122,6 +126,27 @@ uint8_t extra_options_analog_panel(void)
 void extra_option_set(uint32_t bit, bool on)
 {
     uint32_t bits = on ? (block.bits | bit) : (block.bits & ~bit);
+
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+uint8_t extra_options_sat_elevation(void)
+{
+    uint32_t stored = (block.bits & SAT_ELEVATION_MASK) >> SAT_ELEVATION_SHIFT;
+
+    return ((stored == 0) || (stored > EXTRA_OPTIONS_SAT_ELEVATION_MAX + 1)) ? SAT_ELEVATION_DEFAULT
+                                                                             : (uint8_t)(stored - 1);
+}
+
+void extra_options_set_sat_elevation(uint8_t degrees)
+{
+    if (degrees > EXTRA_OPTIONS_SAT_ELEVATION_MAX) {
+        return;
+    }
+    uint32_t bits = (block.bits & ~SAT_ELEVATION_MASK) | ((uint32_t)(degrees + 1) << SAT_ELEVATION_SHIFT);
 
     if (bits != block.bits) {
         block.bits = bits;
