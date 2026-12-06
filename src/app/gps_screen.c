@@ -291,12 +291,13 @@ static void draw(void)
     const int32_t left_x = WIDGET_SAFE;
 
     gps_read(&gps);
+    position = gps.fix && gps.has_position;
     received = satellites_received();
 
-    bar.state = (gps.fix ? BARS_RECEIVING : BARS_IDLE);
+    bar.state = (position ? BARS_RECEIVING : BARS_IDLE);
     bar.item1 = "GPS";
     bar.item1_bold = true;
-    bar.item2 = (!on ? text(TEXT_OFF) : (gps.fix ? (gps.fix_3d ? "3D" : "2D") : text(TEXT_UI_NO_FIX)));
+    bar.item2 = (!on ? text(TEXT_OFF) : (position ? (gps.fix_3d ? "3D" : "2D") : text(TEXT_UI_NO_FIX)));
     bars_draw_status(&bar);
 
     gps_screen_draw_sky(SKY_CX, SKY_CY, SKY_R, true);
@@ -304,7 +305,6 @@ static void draw(void)
     draw_satellites(gps.beidou, gps.beidou_count, THEME_COLOUR_WARNING);
     draw_bars();
 
-    position = gps.fix && gps.has_position;
     left_dx = value_dx(TEXT_UI_LATITUDE, TEXT_UI_LONGITUDE, TEXT_UTC);
     right_dx = value_dx(TEXT_UI_SATS, TEXT_ALTITUDE, TEXT_LOCAL);
 
@@ -329,7 +329,7 @@ static void draw(void)
     format_position(buffer, sizeof(buffer), position, gps.longitude, 'E', 'W');
     draw_info(left_x, INFO_Y + INFO_LINE, left_dx, text(TEXT_UI_LONGITUDE), buffer);
 
-    if (gps.fix && gps.has_height) {
+    if (position && gps.has_height) {
         snprintf(buffer, sizeof(buffer), "%d m", gps.height_m);
     } else {
         snprintf(buffer, sizeof(buffer), "--");

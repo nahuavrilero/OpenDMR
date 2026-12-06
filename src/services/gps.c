@@ -34,8 +34,8 @@
  *
  * The interrupt collects the sentences, one line buffer each, and wakes the GPS task at the end of a line. The task
  * checks and parses them: RMC (time, fix, position, speed, course), GGA (height), GSA (2D / 3D), GSV (the satellites in view, GPS
- * and BeiDou); it sets the clock from RMC and the location of the settings from a fix. No UI event: the GPS screen
- * reads the data on its own timer (an event would redraw every screen each second). In the NMEA mode the
+ * and BeiDou); it sets the clock from RMC and the location of the settings from a fix. It posts a UI event when a
+ * position fix comes or goes. The GPS screen reads the other data on its own timer. In the NMEA mode the
  * sentences also go out of the cable.
  *
  * The module stays on while transmitting, as in the stock firmware. Its hiss (and a pulse each second) in the FM
@@ -259,9 +259,9 @@ static void parse_rmc(char *f[], int n)
 
     set_clock(nmea_time(f[1], f[9]), fix);
     parsed.fix = fix;
+    parsed.has_position = false;
     if (!fix) {
         parsed.fix_3d = false;
-        parsed.has_position = false;
         parsed.has_speed = false;
         return;
     }
@@ -373,12 +373,12 @@ static void gps_task(void *arg)
         }
 
         if (parsed_any && enabled) {
-            bool had_fix = data.fix;
+            bool had_fix = gps_has_fix();
 
             taskENTER_CRITICAL();
             memcpy(&data, &parsed, sizeof(data));
             taskEXIT_CRITICAL();
-            if (data.fix != had_fix) { // the status bar's GPS icon
+            if (gps_has_fix() != had_fix) { // the status bar's GPS icon
                 ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_GPS};
 
                 ui_post(&ev);
@@ -412,7 +412,10 @@ void gps_set_enabled(bool on)
 
 bool gps_has_fix(void)
 {
-    return enabled && data.fix;
+    taskENTER_CRITICAL();
+    bool valid = enabled && data.fix && data.has_position;
+    taskEXIT_CRITICAL();
+    return valid;
 }
 
 bool gps_position(int32_t *latitude, int32_t *longitude)

@@ -575,6 +575,7 @@ with CPS".
 
 <img src="manual/en/gps.png" alt="GPS">
 
+The status bar shows a pin with a cross while GPS is on and searching, and a pin with a circle when it has a position fix.
 Sky plot (GPS blue, BeiDou orange, filled when used), signal bars of the satellites, latitude and longitude,
 satellites, altitude, UTC and local time, and the Maidenhead locator of the fix in the top left corner. **The menu key
 switches the GPS on / off.** **◀ / ▶** switch the latitude and longitude between decimal degrees (43.6532°N) and

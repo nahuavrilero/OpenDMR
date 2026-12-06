@@ -109,10 +109,10 @@ void bars_draw_status(const bars_status_t *data)
         right -= font_text_width(&font_roboto17, buffer) + 8;
     }
 
-    // the GPS on: its pin, dim while it searches, lit with a fix
+    // The GPS pin shows a cross while it searches and a circle when it has a fix.
     if (settings_valid() && (settings.gps >= GPS_MODE_ON)) {
-        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2, ICONS_LOCATION,
-                   (gps_has_fix() ? text : label));
+        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2,
+                   gps_has_fix() ? ICONS_LOCATION : ICONS_LOCATION_NO_FIX, text);
         right -= ICONS_WIDTH + 4;
     }
 
