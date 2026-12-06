@@ -48,6 +48,6 @@ void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, cons
 // An M17 caller (once the LSF or the LICH told it, as P25's and NXDN's once the caller is known): its callsign
 // large, the destination over the S meter ("ALL" for a broadcast), "M17" in the bottom bar
 void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const char *power);
-void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power);
+void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power, uint8_t tx_dgid);
 
 #endif

@@ -75,6 +75,7 @@
 #include "tx_screen.h"
 #include "tx_target.h"
 #include "dual_watch.h"
+#include "ysf_aliases.h"
 
 #define BIT_DUAL_WATCH    (1UL << 10) // BIT_DUAL_WATCH (BIT_UNUSED_1)
 #define BIT_DW_TX_1       (1UL << 25) // the selected path: the first (neither, older settings: the first too)
@@ -623,7 +624,7 @@ static void draw_panel(int i, int tx)
     int32_t right = FB_WIDTH - WIDGET_MARGIN;
     int power = (ch->libre_dmr_power != 0) ? (ch->libre_dmr_power - 1) : settings.tx_power_level;
     char buffer[48];
-    char detail[32];
+    char detail[YSF_DGID_LABEL_SIZE];
     dmr_call_t call;
     static const font_t *const name_fonts[] = {&font_roboto32_bold, &font_roboto24_bold};
     layout_row_t rows[ROWS];
@@ -706,28 +707,30 @@ static void draw_panel(int i, int tx)
                     THEME_COLOUR_TEXT);
     }
 
-    // "RX" and "TX" small, each before its frequency; the selected VFO: in the one the knob and the digits change, the
-    // digits its step changes marked (^), green (RX) or red (TX) (SK2 + UP / DOWN choose it)
+    // Equal frequencies share one label. The step marks still follow the selected VFO frequency.
+    bool shared_frequency = (ch->rx_freq == ch->tx_freq);
     bool edited_vfo = (i == selected()) && p->vfo && vfo_screen_is_home();
+    bool editing_tx = edited_vfo && vfo_screen_editing_tx();
 
     lx = x;
-    for (int f = 0; (f < 2) && !rows[ROW_FREQ].removed; f++) {
+    for (int f = 0; (f < (shared_frequency ? 1 : 2)) && !rows[ROW_FREQ].removed; f++) {
         uint32_t frequency = f ? ch->tx_freq : ch->rx_freq;
+        const char *label = (shared_frequency && radio_channel_can_transmit(ch))
+                                ? "TX/RX" : text(f ? TEXT_UI_TX : TEXT_UI_RX);
         int32_t start;
 
         lx = font_draw_text(lx, rows[ROW_FREQ].y + (font_roboto20.ascent - font_roboto14.ascent),
-                            text(f ? TEXT_UI_TX : TEXT_UI_RX),
-                            &font_roboto14, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT_LABEL)) +
+                            label, &font_roboto14, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT_LABEL)) +
              2;
         snprintf(buffer, sizeof(buffer), "%lu.%05lu", (unsigned long)(frequency / 100000),
                  (unsigned long)(frequency % 100000));
         start = lx;
         lx = font_draw_text(lx, rows[ROW_FREQ].y, buffer, &font_roboto20, FONT_ALIGN_LEFT,
                             theme_colour(THEME_COLOUR_TEXT_SECOND));
-        if (edited_vfo && ((f == 1) == vfo_screen_editing_tx())) {
+        if (edited_vfo && (shared_frequency || ((f == 1) == editing_tx))) {
             // one pixel lower than the frequency line's room: clear of its digits
             vfo_screen_draw_step_marks(start, rows[ROW_FREQ].y + 1, buffer, &font_roboto20, vfo_screen_step(),
-                                       f == 1, 5);
+                                       editing_tx, 5);
         }
         lx += 6; // both within the margin: xxx.xxxxx twice
     }
@@ -751,6 +754,8 @@ static void draw_panel(int i, int tx)
     if (ch->mode == CODEPLUG_MODE_DMR) {
         snprintf(detail, sizeof(detail), "TS%d  TG %lu", ((ch->flag2 & 0x40) ? 2 : 1),
                  (unsigned long)(p->talk_group & CODEPLUG_CONTACT_ID_MAX));
+    } else if (ch->mode == CODEPLUG_MODE_YSF) {
+        ysf_dgid_label(detail, sizeof(detail), "TX ", codeplug_ysf_dgid(ch));
     } else {
         tone_text(ch, detail, sizeof(detail));
     }

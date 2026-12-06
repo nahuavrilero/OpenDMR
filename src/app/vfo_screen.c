@@ -86,6 +86,8 @@
 #include "quick_keys.h"
 #include "tx_target.h"
 #include "ysf_hash.h"
+#include "ysf_destinations.h"
+#include "ysf_aliases.h"
 #include "number_entry.h"
 #include "fm_radio.h"
 #include "scan.h"
@@ -674,7 +676,7 @@ static bool do_action(keymap_action_t action)
     switch (action) {
         case KEYMAP_NUMBER_ENTRY:
             if (vfo()->mode == CODEPLUG_MODE_YSF) {
-                number_entry_open_dgid(codeplug_ysf_dgid(vfo()), set_dgid); // YSF has no TG: its DG-ID
+                ysf_destinations_open(codeplug_ysf_dgid(vfo()), set_dgid);
             } else {
                 ui_push(&number_entry_screen, (!v_is_fm()) ? NUMBER_ENTRY_TX_TARGET : NUMBER_ENTRY_DTMF);
             }
@@ -716,7 +718,11 @@ static bool do_action(keymap_action_t action)
             editing_tx = (action == KEYMAP_TX_DOWN);
             return true;
         case KEYMAP_TG_FROM_CALL:
-            reply_to_call();
+            if (vfo()->mode == CODEPLUG_MODE_YSF) {
+                ysf_reply_to_last(vfo()->rx_freq, set_dgid);
+            } else {
+                reply_to_call();
+            }
             return true;
         case KEYMAP_SCAN:
         case KEYMAP_SCAN_DOWN:
@@ -927,12 +933,10 @@ static void draw_status_bar(const codeplug_channel_t *v)
     status_bar_draw(&status); // DMR's timeslot and colour code: in the bottom bar (draw_bottom())
 }
 
-// The power of the bottom bar; "Rx only" when the VFO can't transmit (AM, SSB, the aviation band)
-static const char *power_text(const codeplug_channel_t *v)
+// The power of the bottom bar, or "Rx Only" for a receive-only VFO.
+static const char *power_text(const codeplug_channel_t *v, bool can_transmit)
 {
-    return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq))
-               ? bottom_bar_power_label(vfo_power(v))
-               : text(TEXT_RX_ONLY);
+    return can_transmit ? bottom_bar_power_label(vfo_power(v)) : text(TEXT_RX_ONLY);
 }
 
 // The digits a step changes, a ^ under each (rows high, its rows 1, 3, 5 ... pixels wide; green RX, red TX): from the largest place of the step to its
@@ -981,22 +985,22 @@ void vfo_screen_draw_step_marks(int32_t x, int32_t y, const char *frequency, con
 // A frequency line: the frequency large (the digits typed while entering it), then on the right its label ("RX" on
 // green, "TX" on red) at the digits' top and "MHz" at their baseline. The one the keys change: white, the digits
 // of its step marked (^).
-static void draw_frequency(int32_t y, bool is_tx, uint32_t frequency, unsigned step)
+static void draw_frequency(int32_t y, bool is_tx, uint32_t frequency, unsigned step, bool simplex)
 {
-    const font_t *font = &font_roboto42_bold;
+    const font_t *font = simplex ? &font_roboto32_bold : &font_roboto42_bold;
     bool selected = (editing_tx == is_tx);
-    const char *label = text(is_tx ? TEXT_UI_TX : TEXT_UI_RX);
+    const char *label = simplex ? "TX/RX" : text(is_tx ? TEXT_UI_TX : TEXT_UI_RX);
     char buffer[16];
     int32_t x = WIDGET_MARGIN;
     int32_t right = FB_WIDTH - WIDGET_MARGIN;
     int32_t chip_w = font_text_width(&font_roboto17_bold, label) + (2 * FREQ_CHIP_PAD);
 
-    // the chip from a little over the digits' top (their cap height about 0.72 of the size: 30 px), clear of "MHz"
-    draw_fill_rect(right - chip_w, y + (font->ascent - 30) - 5, chip_w, FREQ_CHIP_H,
-                   (is_tx ? THEME_COLOUR_TX : THEME_COLOUR_RX));
-    draw_text(right - FREQ_CHIP_PAD, y + (font->ascent - 30) - 5 + ((FREQ_CHIP_H - font_roboto17_bold.line_height) / 2),
+    int32_t mhz_y = y + font->ascent - font_roboto17.ascent;
+    int32_t chip_y = mhz_y - FREQ_CHIP_H;
+    draw_fill_rect(right - chip_w, chip_y, chip_w, FREQ_CHIP_H, (is_tx ? THEME_COLOUR_TX : THEME_COLOUR_RX));
+    draw_text(right - FREQ_CHIP_PAD, chip_y + ((FREQ_CHIP_H - font_roboto17_bold.line_height) / 2),
               label, &font_roboto17_bold, FONT_ALIGN_RIGHT, (is_tx ? THEME_COLOUR_WHITE : THEME_COLOUR_BACKGROUND));
-    draw_text(right, y + font->ascent - font_roboto17.ascent, "MHz", &font_roboto17, FONT_ALIGN_RIGHT,
+    draw_text(right, mhz_y, "MHz", &font_roboto17, FONT_ALIGN_RIGHT,
               THEME_COLOUR_TEXT_LABEL);
     digit_entry_format_frequency(frequency, buffer, sizeof(buffer));
     if (selected && digit_entry_active(&entry)) {
@@ -1014,9 +1018,12 @@ static void draw_frequency(int32_t y, bool is_tx, uint32_t frequency, unsigned s
 static void draw(void)
 {
     const codeplug_channel_t *v = vfo();
-    bool swapped = ((held & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) == (UI_MODIFIER_SK1 | UI_MODIFIER_SK2));
+    bool can_transmit = radio_channel_can_transmit(v);
+    bool swapped = can_transmit &&
+                   ((held & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) == (UI_MODIFIER_SK1 | UI_MODIFIER_SK2));
     uint32_t rx = (swapped ? v->tx_freq : v->rx_freq);
     uint32_t tx = (swapped ? v->rx_freq : v->tx_freq);
+    bool simplex = !scan.active && can_transmit && (rx == tx);
     unsigned step = step_of(v);
     char buffer[40];
     dmr_call_t call;
@@ -1027,27 +1034,27 @@ static void draw(void)
 
     if ((v->mode == CODEPLUG_MODE_DMR) && !digit_entry_active(&entry) && dmr_call(&call)) {
         snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
-        qso_panel_draw(&call, buffer, codeplug_colour_code(v), power_text(v));
+        qso_panel_draw(&call, buffer, codeplug_colour_code(v), power_text(v, can_transmit));
         return;
     }
     if ((v->mode == CODEPLUG_MODE_P25) && !digit_entry_active(&entry) && p25_radio_call(&p25) && (p25.src != 0)) {
         snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
-        qso_panel_draw_p25(&p25, buffer, power_text(v));
+        qso_panel_draw_p25(&p25, buffer, power_text(v, can_transmit));
         return;
     }
     if ((v->mode == CODEPLUG_MODE_NXDN) && !digit_entry_active(&entry) && nxdn_radio_call(&nxdn) && (nxdn.src != 0)) {
         snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
-        qso_panel_draw_nxdn(&nxdn, buffer, power_text(v));
+        qso_panel_draw_nxdn(&nxdn, buffer, power_text(v, can_transmit));
         return;
     }
     if ((v->mode == CODEPLUG_MODE_M17) && !digit_entry_active(&entry) && m17_radio_call(&m17) && m17.src[0]) {
         snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
-        qso_panel_draw_m17(&m17, buffer, power_text(v));
+        qso_panel_draw_m17(&m17, buffer, power_text(v, can_transmit));
         return;
     }
     if ((v->mode == CODEPLUG_MODE_YSF) && !digit_entry_active(&entry) && ysf_radio_call(&ysf)) {
         snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
-        qso_panel_draw_ysf(&ysf, buffer, power_text(v));
+        qso_panel_draw_ysf(&ysf, buffer, power_text(v, can_transmit), codeplug_ysf_dgid(v));
         return;
     }
     draw_status_bar(v);
@@ -1058,9 +1065,8 @@ static void draw(void)
     snprintf(buffer, sizeof(buffer), "%s %u.%uk", text(TEXT_STEPFREQ), step / 100, (step % 100) / 10);
     draw_text(FB_WIDTH - WIDGET_MARGIN, TOP_Y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
 
-    // The receive and the transmit frequencies, as large; the one the keys change white, its step digit underlined. While
-    // scanning, the range instead of the transmit one.
-    draw_frequency(RX_Y, false, rx, step);
+    // A simplex VFO shares one line. The step marks follow the frequency selected for editing.
+    draw_frequency(RX_Y, simplex && editing_tx, rx, step, simplex);
     if (scan.active) {
         uint32_t low;
         uint32_t high;
@@ -1074,8 +1080,9 @@ static void draw(void)
             snprintf(buffer, sizeof(buffer), "%u", (unsigned)(scan_skipped_frequencies.count + scan_skip_count()));
             draw_info_line(TX_Y + 34, text(TEXT_SCAN_SKIPPED), buffer);
         }
-    } else {
-        draw_frequency(TX_Y, true, tx, step);
+    } else if (!simplex && (can_transmit || editing_tx)) {
+        // Keep the TX editor visible when explicitly selected, even before entering a usable TX frequency.
+        draw_frequency(TX_Y, true, tx, step, false);
     }
 
     draw_hline(WIDGET_MARGIN, LINE_Y, FB_WIDTH - (2 * WIDGET_MARGIN), THEME_COLOUR_LINE);
@@ -1116,12 +1123,9 @@ static void draw(void)
         draw_text(FB_WIDTH - WIDGET_MARGIN, TONE_Y + 2, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_LABEL);
     } else if (v->mode == CODEPLUG_MODE_YSF) {
-        // YSF: to ALL (ysf_radio.h), the DG-ID on its line, right
-        icons_draw(WIDGET_MARGIN, TONE_Y + 3, ICONS_TALKGROUP, THEME_COLOUR_TEXT_LABEL);
-        draw_text(VALUE_X, TONE_Y, text(TEXT_ALL), &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
-        snprintf(buffer, sizeof(buffer), "DG-ID %u", (unsigned)codeplug_ysf_dgid(v));
-        draw_text(FB_WIDTH - WIDGET_MARGIN, TONE_Y + 2, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
-                  THEME_COLOUR_TEXT_LABEL);
+        ysf_dgid_label(buffer, sizeof(buffer), "TX ", codeplug_ysf_dgid(v));
+        int32_t x = WIDGET_MARGIN + icons_draw(WIDGET_MARGIN, TONE_Y + 3, ICONS_TALKGROUP, THEME_COLOUR_TEXT_LABEL) + 8;
+        draw_text_fitted(x, TONE_Y + 2, buffer, &font_roboto17, FB_WIDTH - WIDGET_MARGIN - x, THEME_COLOUR_TEXT);
     } else {
         uint16_t tone = ((v->rx_tone != CODEPLUG_CSS_NONE) ? v->rx_tone : v->tx_tone);
 
@@ -1152,7 +1156,7 @@ static void draw(void)
     vfo_screen_signal(&meter);
     s_meter_draw(S_METER_Y, &meter);
     bottom.mode = codeplug_mode_name(v->mode);
-    bottom.item1 = power_text(v);
+    bottom.item1 = power_text(v, can_transmit);
     bottom.item2 = ((v->mode == CODEPLUG_MODE_FM) && (v->flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K";
     static char ts_cc[16];
     if (v->mode == CODEPLUG_MODE_DMR) { // the timeslot and the colour code (DMR's bandwidth is always 12.5K)

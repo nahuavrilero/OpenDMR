@@ -59,6 +59,7 @@
 #include "codeplug.h"
 #include "ysf_core.h"
 #include "ysf_radio.h"
+#include "ysf_aliases.h"
 #include "ui.h"
 #include "voice_play.h"
 #include "afrx.h"
@@ -98,6 +99,9 @@ volatile uint32_t ysf_frame_log_n;
 
 static volatile uint8_t tx_dgid; // the channel's (transmitted; any received, the call's shown)
 static ysf_call_t call;
+static uint32_t rx_frequency;
+static uint32_t last_dgid_frequency;
+static uint8_t last_dgid;
 static TickType_t last_frame;
 static uint32_t rx_frames_logged; // CC frames of the call in the delay log (p25_radio.c)
 static volatile TickType_t heard_at;
@@ -117,6 +121,7 @@ static void call_begin(void)
     if (!call.active) {
         memset(&call, 0, sizeof(call));
         call.active = true;
+        call.dgid = YSF_DGID_UNKNOWN;
         rx_frames_logged = 0;
         last_frame = xTaskGetTickCount();
         vocoderReset();
@@ -215,7 +220,11 @@ static void on_fich(void)
     taken = true;
     last_frame = xTaskGetTickCount();
     call.muted = !vd;
-    call.dgid = f->sc;
+}
+
+static bool voice_good(unsigned index)
+{
+    return rx.voice_err[index] <= ((rx.fich.dt == YSF_DT_VD1) ? 6 : VOICE_BAD);
 }
 
 // a voice segment of a V/D frame in: played at once
@@ -226,7 +235,34 @@ static void on_voice(void)
     }
     int j = rx.voice_j;
     last_frame = xTaskGetTickCount();
-    voice(rx.voice[j], (rx.fich.dt == YSF_DT_VD1) ? (rx.voice_err[j] <= 6) : (rx.voice_err[j] <= VOICE_BAD));
+    voice(rx.voice[j], voice_good(j));
+}
+
+// on_end() has already checked the data channel CRC and that the frame belongs to the active call.
+static void accept_dgid(const ysf_fich_t *f)
+{
+    if (!rx.fich_ok || f->sc > CODEPLUG_YSF_DGID_MAX) {
+        return;
+    }
+    if (f->fi == YSF_FI_CC && rx.voices == 5 && (f->dt == YSF_DT_VD1 || f->dt == YSF_DT_VD2)) {
+        bool good_voice = false;
+        for (unsigned i = 0; i < 5; i++) {
+            good_voice |= voice_good(i);
+        }
+        if (!good_voice) {
+            return;
+        }
+        taskENTER_CRITICAL();
+        last_dgid = f->sc;
+        last_dgid_frequency = rx_frequency;
+        taskEXIT_CRITICAL();
+    } else if (f->fi != YSF_FI_HC || f->dt == YSF_DT_DFR || !call.src[0]) {
+        return;
+    }
+    if (call.dgid != f->sc) {
+        call.dgid = f->sc;
+        call_publish();
+    }
 }
 
 // the frame's end: the callsigns from its data channel(s)
@@ -256,6 +292,7 @@ static void on_end(void)
         set_text(call.dst, rx.dch[0]);
         set_text(call.src, rx.dch[0] + YSF_CALL_LEN);
     }
+    accept_dgid(f);
 }
 
 static void on_dibit(void *ctx, int d)
@@ -586,8 +623,9 @@ static const afrx_ops_t ops = {
     },
 };
 
-void ysf_radio_start(void)
+void ysf_radio_start(uint32_t frequency)
 {
+    rx_frequency = frequency;
     if (afrx_start(&ops)) {
         heard = false;
     }
@@ -607,6 +645,17 @@ bool ysf_radio_call(ysf_call_t *out)
 {
     *out = call;
     return call.active;
+}
+
+bool ysf_radio_last_dgid(uint32_t frequency, uint8_t *dgid)
+{
+    taskENTER_CRITICAL();
+    bool valid = frequency != 0 && frequency == last_dgid_frequency;
+    if (valid) {
+        *dgid = last_dgid;
+    }
+    taskEXIT_CRITICAL();
+    return valid;
 }
 
 bool ysf_radio_heard_within(uint32_t ms)

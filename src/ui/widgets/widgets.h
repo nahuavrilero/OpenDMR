@@ -74,7 +74,8 @@ typedef struct {
     const char *name;
     uint8_t removed; // CHANNEL_PANEL_x rows left out (an option hides them): their room goes to the name
     const char *frequency;    // receive, e.g. "438.5000" ("MHz" and the RX label drawn after)
-    const char *tx_frequency; // transmit, e.g. "433.5000", or "--" (receive only); NULL: no line
+    const char *tx_frequency; // split transmit frequency, e.g. "433.5000"; NULL: no separate TX line
+    bool simplex;            // label the receive frequency TX/RX
     icons_id_t line_icon;  // ICONS_COUNT: none (no line either, unless line_right)
     const char *line_text;
     const char *line_detail; // after line_text, in the label colour; NULL: none
@@ -84,12 +85,11 @@ typedef struct {
     uint32_t line_packet_page;
     const char *recent[CHANNEL_PANEL_RECENT];        // the last heard callers ("EA1ABC John"); NULL: no row
     const char *recent_detail[CHANNEL_PANEL_RECENT]; // after the caller: the talk group or "PC"; NULL: none
-    const char *recent_when[CHANNEL_PANEL_RECENT];   // right aligned on the row, e.g. "3 min"
     uint8_t recent_count;                            // rows drawn, 0 .. CHANNEL_PANEL_RECENT
     const char *rx_dbm;    // the analog diagnostics, present on a single-watch memory channel
     const char *rx_state;
     theme_colour_t rx_state_colour;
-    const char *rx_history[CHANNEL_PANEL_RECENT]; // age / duration / peak dBm; NULL: no history row
+    const char *rx_history[CHANNEL_PANEL_RECENT]; // duration / peak dBm; NULL: no history row
     const char *aprs_status; // APRS plus the current status or last transmit result
     const char *aprs_mode;   // right aligned, with the countdown in Auto
 } channel_panel_data_t;

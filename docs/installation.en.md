@@ -43,7 +43,7 @@ substituting the actual filename.
 If you build from source on Linux, `bash tools/build-linux.sh` builds the standard firmware, and
 `P25=0 bash tools/build-linux.sh` writes the variant without P25 to a separate directory with `-nop25` in its name.
 Use the `opendmr.bin` inside the chosen build directory. The build script prints the output path.
-`bash tools/build-cps.sh` generates `opendmr-cps-nahu.html`. See the [Linux build prerequisites](fork.es.md#compilar-en-linux).
+`bash tools/build-cps.sh` generates `~/Work/OpenDMR-build/builds/opendmr-cps-nahu.html` by default. See the [Linux build prerequisites](fork.es.md#compilar-en-linux).
 
 ### Cable and software
 
@@ -168,7 +168,7 @@ The image also needs to be loaded and **Boot screen** enabled in the radio optio
 
 The stock CPS and its codeplug files are for the stock firmware. The [OpenGD77 CPS](https://www.opengd77.com/)
 with radio type **DM32/UV008** can edit compatible codeplug data. Use the Nahü CPS for fork settings and supported
-OpenDMR modes and fields such as P25 and its NAC. Edit YSF channels on the radio to keep their mode.
+OpenDMR modes and fields such as P25 with its NAC and YSF with its transmit DG-ID.
 
 ### Interface languages
 

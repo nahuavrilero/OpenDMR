@@ -1,0 +1,383 @@
+diff --git i/index.html w/index.html
+index 37811d6..2ec11ea 100644
+--- i/index.html
++++ w/index.html
+@@ -56,6 +56,7 @@
+         <button class="tab active" data-tab="channels" data-icon="channels"><span data-i18n="channels">Channels</span><span class="badge" id="countChannels"></span></button>
+         <button class="tab" data-tab="zones" data-icon="zones"><span data-i18n="zones">Zones</span><span class="badge" id="countZones"></span></button>
+         <button class="tab" data-tab="contacts" data-icon="contact"><span data-i18n="contacts">Contacts</span><span class="badge" id="countContacts"></span></button>
++        <button class="tab" data-tab="ysfAliases" data-icon="contact"><span data-i18n="ysfAliases">YSF aliases</span></button>
+         <button class="tab" data-tab="rxGroups" data-icon="group"><span data-i18n="rxGroups">TG lists</span><span class="badge" id="countRxGroups"></span></button>
+         <button class="tab" data-tab="aprs" data-icon="pin"><span data-i18n="aprsConfigs">APRS</span><span class="badge" id="countAprs"></span></button>
+         <button class="tab" data-tab="vfo" data-icon="vfo"><span data-i18n="vfo">VFO</span></button>
+diff --git i/js/app.js w/js/app.js
+index 5384114..3d0e9da 100644
+--- i/js/app.js
++++ w/js/app.js
+@@ -13,6 +13,7 @@ import * as SAT from './codeplug/satellites.js';
+ import * as SMS from './codeplug/sms.js';
+ import * as TH from './codeplug/themes.js';
+ import * as BOOT from './codeplug/boot_image.js';
++import * as YSF from './codeplug/ysf_aliases.js';
+ import {SCREENS, SCREEN_WIDTH, SCREEN_HEIGHT} from './ui/screens.js';
+ import * as DMR from './codeplug/dmrids.js';
+ import * as ODDB from './codeplug/oddb.js';
+@@ -25,6 +26,7 @@ import {createFlasher} from './flasher.js';
+ const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
+ const FEATURE_ANALOG_PANEL = 0x8000; // OpenDMR cable_link.c
+ const FEATURE_BOOT_DURATION = 0x4000;
++const FEATURE_YSF_ALIASES = 0x2000;
+
+ let codeplug = new Codeplug();
+ let link = null;
+@@ -246,7 +248,8 @@ function render() {
+     $('sectionSelect').value = tab;
+     const main = $('content');
+     main.replaceChildren();
+-    ({channels: viewChannels, zones: viewZones, contacts: viewContacts, rxGroups: viewRxGroups, vfo: viewVfo,
++    ({channels: viewChannels, zones: viewZones, contacts: viewContacts, rxGroups: viewRxGroups,
++        ysfAliases: viewYsfAliases, vfo: viewVfo,
+         general: viewGeneral, radioSettings: viewRadioSettings, satellites: viewSatellites, dmrIds: viewDmrIds,
+         lockouts: viewLockouts, sms: viewSms, aprs: viewAprs, debug: viewDebug, themes: viewThemes, languages: viewLanguages, flasher: flasherView.view})[tab](main);
+ }
+@@ -621,6 +624,65 @@ function viewChannels(main) {
+     openDrawer();
+ }
+
++function viewYsfAliases(main) {
++    const aliases = codeplug.ysfAliases;
++    main.append(pageHead(t('ysfAliases')));
++    if (aliases === null) {
++        main.append(el('p', {}, t('ysfAliasBlockUnknown')));
++        return;
++    }
++
++    const id = el('input', {type: 'number', min: 0, max: 99, step: 1, required: true, 'aria-label': 'DG-ID'});
++    const name = el('input', {maxLength: YSF.YSF_ALIAS_NAME_BYTES, required: true, 'aria-label': t('name')});
++    let before = null;
++    const change = (entries) => {
++        codeplug.ysfAliases = entries.sort((a, b) => a.dgid - b.dgid);
++        codeplug.ysfAliasesPending = true;
++        codeplug.ysfAliasesFileDirty = true;
++        render();
++    };
++    const form = el('form', {class: 'card form-card drawer'},
++        el('h3', {class: 'card-title'}, t('ysfAliasEdit')),
++        el('div', {class: 'fields'}, field('DG-ID', id), field(t('name'), name)),
++        el('p', {class: 'dim'}, t('ysfAliasNameLimit')),
++        el('button', {class: 'primary', type: 'submit'}, t('ysfAliasApply')),
++        el('button', {type: 'button', onclick: () => form.reset()}, t('cancel')));
++    form.addEventListener('reset', () => { before = null; });
++    form.addEventListener('submit', (event) => {
++        event.preventDefault();
++        const dgid = intRange(0, 99)(id.value);
++        const alias = name.value.trim();
++        const others = aliases.filter((entry) => entry !== before);
++        if (id.value === '' || dgid === null || !YSF.validYsfAlias(alias)) {
++            toast(t('ysfAliasInvalid'));
++        } else if (others.some((entry) => entry.dgid === dgid)) {
++            toast(t('ysfAliasDuplicate'));
++        } else if (others.length >= YSF.YSF_ALIAS_LIMIT) {
++            toast(t('ysfAliasFull'));
++        } else {
++            change([...others, {dgid, name: alias}]);
++        }
++    });
++
++    const rows = aliases.map((entry) => el('tr', {},
++        el('td', {class: 'mono'}, String(entry.dgid).padStart(2, '0')),
++        el('td', {}, entry.name),
++        el('td', {},
++            button(t('ysfAliasEdit'), 'contact', () => {
++                before = entry;
++                id.value = entry.dgid;
++                name.value = entry.name;
++                revealEditor(form);
++                name.focus();
++            }),
++            iconButton('trash', t('ysfAliasDelete'), () => change(aliases.filter((other) => other !== entry)), 'danger'))));
++    main.append(el('div', {class: 'work'},
++        el('div', {class: 'card work-table'}, el('div', {class: 'table-wrap'}, el('table', {class: 'grid'},
++            el('thead', {}, el('tr', {}, el('th', {}, 'DG-ID'), el('th', {}, t('name')), el('th', {}))),
++            el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', {class: 'empty', colspan: 3}, '—')))))),
++        form));
++}
++
+ /* ---- VFOs ---- */
+
+ function viewVfo(main) {
+@@ -3431,7 +3493,8 @@ async function writeRadio() {
+         const panelChanges = analog.pending;
+         const panelVisible = analog.visible;
+         const bootDuration = edited.bootDurationPending ? edited.bootDuration : null;
+-        if (panelChanges || bootDuration !== null) {
++        const aliases = edited.ysfAliasesPending ? edited.ysfAliases : null;
++        if (panelChanges || bootDuration !== null || aliases) {
+             const {features} = await link.radioInfo();
+             if (panelChanges && !(features & FEATURE_ANALOG_PANEL)) {
+                 throw new Error(t('analogPanelUnsupported'));
+@@ -3439,6 +3502,9 @@ async function writeRadio() {
+             if (bootDuration !== null && !(features & FEATURE_BOOT_DURATION)) {
+                 throw new Error(t('bootDurationUnsupported'));
+             }
++            if (aliases && !(features & FEATURE_YSF_ALIASES)) {
++                throw new Error(t('ysfAliasesUnsupported'));
++            }
+         }
+         const noTle = () => codeplug.satellites.filter((s) => !s.tle1.trim() || !s.tle2.trim());
+         if (codeplug.satellites.length) { // the orbits as new as they get
+@@ -3456,7 +3522,7 @@ async function writeRadio() {
+                 return;
+             }
+         }
+-        if (!storeCodeplug({includeAnalogPanel: false, includeBootDuration: false})) {
++        if (!storeCodeplug({includeAnalogPanel: false, includeBootDuration: false, includeYsfAliases: false})) {
+             status('');
+             return;
+         }
+@@ -3476,7 +3542,7 @@ async function writeRadio() {
+         for (const [a, b] of ranges) {
+             target.set(codeplug.img.subarray(a, b), a);
+         }
+-        if (panelChanges || bootDuration !== null) {
++        if (panelChanges || bootDuration !== null || aliases) {
+             const merged = new Codeplug(target);
+             if (panelChanges) {
+                 analog.storeIn(merged, panelChanges, panelVisible);
+@@ -3484,6 +3550,9 @@ async function writeRadio() {
+             if (bootDuration !== null) {
+                 BOOT.storeBootDuration(merged, bootDuration);
+             }
++            if (aliases) {
++                YSF.storeYsfAliases(merged, aliases);
++            }
+         }
+         // the text messages deleted: only where the radio still has the one read (it may have taken new ones over
+         // the oldest since)
+@@ -3521,6 +3590,9 @@ async function writeRadio() {
+         }
+         analog.written(panelChanges, panelVisible);
+         edited.bootDurationWritten(bootDuration);
++        if (aliases && edited.ysfAliases === aliases) {
++            edited.ysfAliasesPending = false;
++        }
+         if (changed) {
+             status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
+             toast(t('writeDone'));
+@@ -3580,6 +3652,7 @@ async function openFile(file) {
+     codeplug = new Codeplug(data.slice(head.length));
+     codeplug.analogPanel.useSavedOptions();
+     codeplug.bootDurationPending = BOOT.readBootDuration(codeplug) !== null;
++    codeplug.ysfAliasesPending = codeplug.ysfAliases !== null && !!codeplug.findCustomBlock(YSF.YSF_ALIAS_TYPE);
+     selectedChannel = null;
+     render();
+ }
+diff --git i/js/codeplug/codeplug.js w/js/codeplug/codeplug.js
+index b15355e..dd74ace 100644
+--- i/js/codeplug/codeplug.js
++++ w/js/codeplug/codeplug.js
+@@ -11,6 +11,7 @@ import {AnalogPanelOptions, ANALOG_PANEL_TYPE, ANALOG_PANEL_LENGTH} from './anal
+ import * as SAT from './satellites.js';
+ import * as TH from './themes.js';
+ import * as BOOT from './boot_image.js';
++import * as YSF from './ysf_aliases.js';
+
+ export const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'AM', 'USB', 'LSB'];
+ export const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF'];
+@@ -278,6 +279,9 @@ export class Codeplug {
+         const img = this.img;
+         this.settings = new RadioSettings(img); // edited in place in the image
+         this.analogPanel = new AnalogPanelOptions(this);
++        this.ysfAliases = YSF.readYsfAliases(this);
++        this.ysfAliasesPending = false;
++        this.ysfAliasesFileDirty = false;
+         const satBlock = this.findCustomBlock(SAT.BLOCK_TYPE);
+         this.satellites = (satBlock && satBlock.length === SAT.BLOCK_LENGTH) ?
+             SAT.parseBlock(img.subarray(satBlock.data, satBlock.data + satBlock.length)) : [];
+@@ -674,8 +678,11 @@ export class Codeplug {
+     }
+
+     // The custom data blocks store() is about to write: {type, length} (the same conditions as there)
+-    pendingCustomBlocks(includeAnalogPanel, includeBootDuration) {
++    pendingCustomBlocks(includeAnalogPanel, includeBootDuration, includeYsfAliases) {
+         const out = [];
++        if (includeYsfAliases && this.ysfAliasesFileDirty) {
++            out.push({type: YSF.YSF_ALIAS_TYPE, length: YSF.YSF_ALIAS_LENGTH});
++        }
+         if (includeAnalogPanel && this.analogPanel.fileChanges) {
+             out.push({type: ANALOG_PANEL_TYPE, length: ANALOG_PANEL_LENGTH});
+         }
+@@ -705,14 +712,18 @@ export class Codeplug {
+
+     // The records back into the image. CustomDataDamaged (nothing changed yet) when a block needs a new place and the
+     // custom data's chain is broken: repairCustomData() with the user's consent, then store() again
+-    store({includeAnalogPanel = true, includeBootDuration = true} = {}) {
++    store({includeAnalogPanel = true, includeBootDuration = true, includeYsfAliases = true} = {}) {
+         const img = this.img;
+         const bad = this.customRepair ? -1 : this.customDataDamage();
+-        if (bad >= 0 && this.pendingCustomBlocks(includeAnalogPanel, includeBootDuration)
++        if (bad >= 0 && this.pendingCustomBlocks(includeAnalogPanel, includeBootDuration, includeYsfAliases)
+             .some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
+             throw new CustomDataDamaged(bad);
+         }
+         this.customRanges = this.customRepair ? [this.customRepair] : [];
++        if (includeYsfAliases && this.ysfAliasesFileDirty) {
++            YSF.storeYsfAliases(this, this.ysfAliases);
++            this.ysfAliasesFileDirty = false;
++        }
+         if (includeAnalogPanel && this.analogPanel.fileChanges) {
+             this.analogPanel.storeIn(this, this.analogPanel.fileChanges);
+             this.analogPanel.fileChanges = 0;
+diff --git i/js/codeplug/ysf_aliases.js w/js/codeplug/ysf_aliases.js
+new file mode 100644
+index 0000000..2e53084
+--- /dev/null
++++ w/js/codeplug/ysf_aliases.js
+@@ -0,0 +1,62 @@
++import * as gb from '../gb2312.js';
++
++export const YSF_ALIAS_TYPE = 0x4454000B;
++export const YSF_ALIAS_LIMIT = 24;
++export const YSF_ALIAS_NAME_BYTES = 16;
++const HEADER = 4;
++const RECORD = 1 + YSF_ALIAS_NAME_BYTES;
++export const YSF_ALIAS_LENGTH = HEADER + YSF_ALIAS_LIMIT * RECORD;
++
++export function validYsfAlias(name) {
++    return typeof name === 'string' && name.trim() !== '' && !/[\x00-\x1f\x7f]/.test(name) &&
++        !gb.unencodable(name).length && gb.byteLength(name) <= YSF_ALIAS_NAME_BYTES;
++}
++
++function validDgid(dgid) {
++    return Number.isInteger(dgid) && dgid >= 0 && dgid <= 99;
++}
++
++// A missing block represents an empty list. Preserve unsupported or damaged blocks.
++export function readYsfAliases(cp) {
++    const block = cp.findCustomBlock(YSF_ALIAS_TYPE);
++    if (!block) {
++        return [];
++    }
++    const bytes = cp.img.subarray(block.data, block.data + block.length);
++    if (block.length !== YSF_ALIAS_LENGTH || bytes[0] !== 1 || bytes[1] > YSF_ALIAS_LIMIT) {
++        return null;
++    }
++    const result = [];
++    for (let i = 0; i < bytes[1]; i++) {
++        const offset = HEADER + i * RECORD;
++        const dgid = bytes[offset];
++        const name = gb.decode(bytes.subarray(offset + 1, offset + RECORD));
++        if (!validDgid(dgid) || dgid <= (result.at(-1)?.dgid ?? -1) || !validYsfAlias(name)) {
++            return null;
++        }
++        result.push({dgid, name});
++    }
++    return result;
++}
++
++export function storeYsfAliases(cp, aliases) {
++    if (readYsfAliases(cp) === null) {
++        throw new Error('Unsupported or damaged YSF alias block');
++    }
++    if (aliases.length > YSF_ALIAS_LIMIT) {
++        throw new Error('Too many YSF aliases');
++    }
++    const bytes = new Uint8Array(YSF_ALIAS_LENGTH);
++    bytes[0] = 1;
++    bytes[1] = aliases.length;
++    const sorted = [...aliases].sort((a, b) => a.dgid - b.dgid);
++    for (const [index, {dgid, name}] of sorted.entries()) {
++        if (!validDgid(dgid) || !validYsfAlias(name) || sorted[index - 1]?.dgid === dgid) {
++            throw new Error('Invalid YSF alias');
++        }
++        const offset = HEADER + index * RECORD;
++        bytes[offset] = dgid;
++        bytes.set(gb.encode(name, YSF_ALIAS_NAME_BYTES), offset + 1);
++    }
++    cp.storeCustomBlock(YSF_ALIAS_TYPE, bytes, 'YSF aliases');
++}
+diff --git i/js/i18n.js w/js/i18n.js
+index c8cb972..39d7277 100644
+--- i/js/i18n.js
++++ w/js/i18n.js
+@@ -432,6 +432,16 @@ const TEXTS = {
+         'M17 发射的目的地址固定为广播 ALL；源呼号是“常规”里的呼号。',
+         'M17 transmits to ALL (the broadcast); the source is the callsign under General.',
+         'M17 transmite a ALL (difusión); el origen es el indicativo de General.'],
++    ysfAliases: ['YSF 别名', 'YSF aliases', 'Alias YSF'],
++    ysfAliasEdit: ['编辑别名', 'Edit alias', 'Editar alias'],
++    ysfAliasApply: ['保存别名', 'Save alias', 'Guardar alias'],
++    ysfAliasDelete: ['删除别名', 'Delete alias', 'Eliminar alias'],
++    ysfAliasNameLimit: ['名称最多 16 个 GB2312 字节。', 'Names use up to 16 GB2312 bytes.', 'Hasta 16 bytes por nombre en GB2312.'],
++    ysfAliasInvalid: ['DG-ID 或名称无效', 'Invalid DG-ID or name', 'DG-ID o nombre inválido'],
++    ysfAliasDuplicate: ['此 DG-ID 已有别名', 'This DG-ID already has an alias', 'Ese DG-ID ya tiene un alias'],
++    ysfAliasFull: ['最多 24 个别名', 'Up to 24 aliases', 'Hasta 24 alias'],
++    ysfAliasBlockUnknown: ['YSF 别名格式不受支持', 'Unsupported or damaged YSF alias table', 'Tabla de alias YSF dañada o incompatible'],
++    ysfAliasesUnsupported: ['电台固件不支持 YSF 别名', 'The radio firmware does not support YSF aliases', 'El firmware del equipo no admite alias YSF'],
+     ysfDgid: ['发射 DG-ID', 'TX DG-ID', 'DG-ID de TX'],
+     helpYsfDgid: [
+         'YSF 发射使用此 DG-ID（0–99，默认值 0）。接收接受所有 DG-ID。',
+diff --git i/tools/web/tests/test-ysf-aliases.mjs w/tools/web/tests/test-ysf-aliases.mjs
+new file mode 100644
+index 0000000..75f2578
+--- /dev/null
++++ w/tools/web/tests/test-ysf-aliases.mjs
+@@ -0,0 +1,58 @@
++import assert from 'node:assert/strict';
++import {Codeplug} from '../../../js/codeplug/codeplug.js';
++import {readYsfAliases, storeYsfAliases, validYsfAlias, YSF_ALIAS_TYPE, YSF_ALIAS_LENGTH}
++    from '../../../js/codeplug/ysf_aliases.js';
++
++const cp = new Codeplug();
++const unrelated = Uint8Array.of(9, 5, 12, 7);
++cp.storeCustomBlock(0x4454DEAD, unrelated, 'test');
++cp.channels = [{...Codeplug.newChannel(1), mode: 'YSF', dgid: 12}];
++const aliases = [
++    {dgid: 12, name: 'Kansas City Wide'},
++    {dgid: 10, name: 'Argentina Link'},
++    {dgid: 11, name: 'Argentina Room'},
++];
++assert.deepEqual(cp.ysfAliases, []);
++cp.ysfAliases = aliases;
++cp.ysfAliasesPending = true;
++cp.ysfAliasesFileDirty = true;
++cp.store({includeYsfAliases: false});
++assert.equal(cp.findCustomBlock(YSF_ALIAS_TYPE), null);
++const target = new Codeplug(cp.img.slice());
++storeYsfAliases(target, aliases);
++assert.equal(cp.findCustomBlock(YSF_ALIAS_TYPE), null);
++const ordered = [aliases[1], aliases[2], aliases[0]];
++assert.deepEqual(readYsfAliases(target), ordered);
++assert.equal(target.findCustomBlock(YSF_ALIAS_TYPE).length, YSF_ALIAS_LENGTH);
++const live = new Codeplug(target.img.slice());
++assert.deepEqual(live.ysfAliases, ordered);
++assert.equal(live.channels[0].dgid, 12);
++
++cp.ysfAliasesPending = false; // file saving is independent of a successful write to the radio
++cp.store();
++assert.deepEqual(new Codeplug(cp.img.slice()).ysfAliases, ordered);
++assert.equal(cp.ysfAliasesFileDirty, false);
++const originalBlock = target.findCustomBlock(YSF_ALIAS_TYPE);
++storeYsfAliases(target, [aliases[0]]);
++assert.equal(target.findCustomBlock(YSF_ALIAS_TYPE).data, originalBlock.data);
++assert.deepEqual(readYsfAliases(target), [aliases[0]]);
++storeYsfAliases(target, []);
++assert.deepEqual(new Codeplug(target.img.slice()).ysfAliases, []);
++const custom = target.findCustomBlock(0x4454DEAD);
++assert.deepEqual(target.img.subarray(custom.data, custom.data + custom.length), unrelated);
++
++for (const invalid of [' ', 'ABCDEFGHIJKLMNOPQ', 'Emoji 📡', 'Bad\x00alias']) {
++    assert.equal(validYsfAlias(invalid), false);
++}
++assert.ok(validYsfAlias('Kansas City Wide'));
++for (const dgid of [-1, 100, 2.25]) {
++    assert.throws(() => storeYsfAliases(target, [{dgid, name: 'Invalid'}]), /Invalid YSF alias/);
++}
++assert.throws(() => storeYsfAliases(target, [aliases[0], aliases[0]]), /Invalid YSF alias/);
++assert.throws(() => storeYsfAliases(target, Array(25).fill(aliases[0])), /Too many/);
++
++target.img[originalBlock.data] = 2;
++assert.equal(readYsfAliases(target), null);
++assert.throws(() => storeYsfAliases(target, aliases), /Unsupported/);
++assert.equal(target.img[originalBlock.data], 2);
++console.log('YSF aliases: file and radio merge, updates, deletion, legacy and unknown blocks passed');

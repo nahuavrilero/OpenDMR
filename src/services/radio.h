@@ -64,6 +64,8 @@ typedef enum {
     RADIO_TX_RF_NO_LOCK,  // the FD6818's synthesizer didn't lock at power on (trx_locked()): no transmitting
 } radio_tx_check_t;
 
+// Whether the channel's mode, flags and TX frequency permit transmission under the current band limits.
+bool radio_channel_can_transmit(const codeplug_channel_t *channel);
 radio_tx_check_t radio_tx_check(void); // can the channel given transmit (the transmit screen shows why not)
 // The PTT's level: transmitting while it is on, if the channel can (the radio checks it, and refuses otherwise)
 void radio_transmit(bool on);
@@ -115,7 +117,6 @@ radio_request_t radio_data_send(const radio_data_t *burst);
 #define RADIO_RECENT_RX_COUNT 2
 
 typedef struct {
-    uint32_t ended_ms;
     uint32_t duration_ms;
     int16_t peak_dbm; // strongest RSSI sample while audio was open
 } radio_rx_entry_t;

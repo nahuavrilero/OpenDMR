@@ -6,6 +6,13 @@ Nahü's fork of [OpenDMR](https://github.com/va3bpf/OpenDMR) for the Baofeng DM-
 
 - **APRS reception.** Decodes 1200-baud AFSK on an FM memory with an APRS profile in single watch. The channel shows the latest valid packet. **Messages → APRS** keeps the latest packet for each of the ten most recently heard callsigns, including their SSIDs. Text display supports UTF-8 and recovers Latin-1 and Windows-1252 characters in recognized fields.
 - **Analog and Dual Watch.** Adds receive diagnostics, recent receptions and APRS beacon status to the analog channel panel, with visibility settings in the CPS. Adds a configurable Dual Watch toggle and marks the last receive path.
+- **YSF destinations.** Press **#** in channel mode or VFO to select a saved DG-ID alias or enter 00–99 manually.
+  During a call, separate RX and TX labels identify both DG-IDs. Press **SK2** to use the last valid DG-ID heard on the
+  receive frequency. Manage the alias table in **CPS → YSF aliases**.
+- **YSF caller identification.** The receive screen keeps the caller's callsign prominent and adds the name, city,
+  state and country from the shared DMR ID database when available. The RX row shows the DG-ID and its local alias.
+  Load the RadioID CSV in **CPS → DMR IDs** and write the database to the radio to enable callsign lookup. Older
+  databases still work for DMR. A country prefixed with `~` is an estimate from a recognized callsign prefix.
 - **GPS and APRS beacons.** The GPS icon distinguishes searching from a position fix. GPS beacons can use a valid position when speed data is unavailable.
 - **Satellite passes.** Switch between the pass view with its polar plot and a dedicated large signal meter. The pass list can filter for maximum elevations above 40°.
 - **OpenDMR CPS · Nahü.** A codeplug editor layout that adapts to narrow screens and touch controls. The startup image duration is configurable in the CPS and on the radio.

@@ -343,6 +343,7 @@ static void tx_m17_stop(void)
 
 static void tx_ysf_start(void)
 {
+    ysf_radio_set_dgid(codeplug_ysf_dgid(&rs.channel));
     rs.is_transmitting = true;
     ysf_radio_transmit(true);
     post_signal();
@@ -446,14 +447,8 @@ bool tx_frequency_ok(uint32_t frequency)
     return trx_locked() && codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
 }
 
-radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
+static radio_tx_check_t channel_tx_check(const codeplug_channel_t *c)
 {
-    if (!trx_locked()) {
-        return RADIO_TX_RF_NO_LOCK;
-    }
-    if (!valid) {
-        return RADIO_TX_NO_CHANNEL;
-    }
     if (c->flag4 & FLAG4_RX_ONLY) {
         return RADIO_TX_RX_ONLY;
     }
@@ -464,6 +459,19 @@ radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
         return RADIO_TX_OUT_OF_BAND;
     }
     return RADIO_TX_OK;
+}
+
+bool radio_channel_can_transmit(const codeplug_channel_t *channel)
+{
+    return channel_tx_check(channel) == RADIO_TX_OK;
+}
+
+radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
+{
+    if (!trx_locked()) {
+        return RADIO_TX_RF_NO_LOCK;
+    }
+    return valid ? channel_tx_check(c) : RADIO_TX_NO_CHANNEL;
 }
 
 // For the UI: the channel asked for (the radio task checks the one it tunes when the PTT comes)

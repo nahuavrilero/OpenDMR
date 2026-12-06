@@ -50,7 +50,7 @@ All of these can be changed in Options → Key settings (see [12](#12-lock-quick
 
 | Keys | DMR | FM |
 |---|---|---|
-| # | Enter a talk group / private call number (YSF: the DG-ID) | Enter DTMF |
+| # | Enter a talk group / private call number (YSF: open the DG-ID selector) | Enter DTMF |
 | SK2 + # | Contact list | DTMF contact list |
 | # long | Reverse repeater (channel mode only) | Same |
 | * | Timeslot | Bandwidth 12.5 / 25 kHz |
@@ -99,7 +99,9 @@ screenshots here are in Deep sea.
 
 ## 3. Channel mode
 
-The radio starts in channel mode (in the VFO when it was left there).
+The radio starts in channel mode (in the VFO when it was left there). In single watch, simplex channels show
+one frequency marked TX/RX. Receive-only channels show the RX frequency and Rx Only in the bottom bar.
+Split channels show both frequencies.
 
 <img src="manual/en/channel-idle.png" alt="Channel screen">
 
@@ -170,7 +172,8 @@ and B): **hold the back key** to switch, or choose in the VFO menu.
 | Mode: FM → AM → USB → LSB → DMR → P25 → NXDN → M17 → YSF | SK1 + * |
 | Squelch (FM, AM, SSB) / talk group (DMR, P25, NXDN) | ▶ ◀ |
 
-Both frequencies are shown large: the receive one with `RX` (green) on its right, the transmit one with `TX` (red).
+Split frequencies are marked RX (green) and TX (red). Equal frequencies for a transmit-capable VFO appear
+once as TX/RX. A receive-only VFO shows RX in normal use. Selecting TX for editing still opens its frequency line.
 The one the keys change is white, with a ^ in its colour under each digit its step changes: a 12.5 kHz step marks
 the 2nd to 4th decimals, 25 kHz the 2nd and 3rd, 6.25 kHz the 3rd to 5th, 5 and 10 kHz one digit. The top line shows the VFO and the step itself.
 
@@ -226,20 +229,25 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - CPS 0.10.0 and later support M17 channels (mode, CAN).
 
 **YSF** (Yaesu System Fusion, C4FM 4FSK, 12.5 kHz, simplex voice in DN mode, AMBE+2): the bottom bar shows `YSF` and
-`12.5K`; below the frequency the transmit target `All` (ALL), the DG-ID on the right of that line (e.g. `DG-ID 0`).
+`12.5K`. The main screen shows the selected TX DG-ID and its alias when available. During a call,
+the RX line shows the DG-ID received over the air and the TX line shows the destination selected on the radio.
 
-- The **DG-ID** (0 - 99) is set in the channel details (on a YSF channel the colour code row becomes the DG-ID), 0 by
-  default. It is transmitted; received calls are not filtered by it, all are played, the call screen shows theirs.
-- **#** on a main screen changes the DG-ID: the current one is shown, type the digits (the first one replaces it) or
-  ▲ ▼ +/- 1, the menu key sets it. On a channel it is for now (another channel or power off: the channel's own again),
-  on a VFO it is kept.
+- Press **#** once to open **Select DG-ID**. Use ▲ ▼ to choose an alias or open **Manual 00–99** to type any
+  DG-ID. Confirm with the left key or cancel with the back key. On a memory channel this is a temporary
+  adjustment. A VFO keeps its selection.
+- Press **SK2** to copy the most recent verified YSF voice DG-ID heard on the current receive frequency to TX.
+  The radio uses it on the next PTT. Reception continues on all DG-IDs.
+- In **CPS → YSF aliases**, add, edit or delete up to 24 local names, 16 GB2312 bytes each. Use **Read radio**
+  before editing and **Write radio** to save the table on the handheld. DG-IDs without an alias appear by number.
 - **Transmit**: V/D mode 2 (DN on Yaesu radios), always to ALL, from the callsign in the CPS's General settings. A call
   received shows the caller's callsign in large letters (joining a call late: the callsign after about half a second).
 - **Receive**: DN (V/D mode 2) and V/D mode 1 are played. VW (full rate voice, IMBE) is shown but not played (`VW` on
   the status bar).
 - Received by software demodulation as P25; transmitted with our own AMBE+2 encoder at YSF's +-2.7 kHz deviation. Tested
   with an MMDVM hotspot (it decodes our transmissions at 0.1 - 0.2 % BER) and with real Yaesu FTM-400D recordings.
-- Set YSF in the VFO or channel details on the radio. Edit YSF channels on the radio to keep their mode.
+- In OpenDMR CPS · Nahü, select YSF in **Channels** or **VFO**. Enter **TX DG-ID** (0–99) or choose a
+  configured alias, then set the channel's squelch. The YSF editor displays the fixed 12.5 kHz bandwidth.
+  Set the transmit callsign in **General → Identity**. Channel CSV import and export preserve the DG-ID and squelch.
 
 ### VFO quick menu (menu key)
 
@@ -279,8 +287,8 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   under **Radio options**.
 - On an analog memory channel in single watch, the line above the S meter shows RSSI in dBm and whether squelch
   is closed, the receiver is waiting for the channel's CTCSS/DCS, or receive audio is open. The clock row shows up
-  to two completed receptions, newest first. Each entry shows time since it ended, how long audio was open, and
-  peak RSSI in dBm (for example, `23s/4s/-93`). The history is kept in RAM and follows the channel and RX frequency.
+  to two completed receptions, newest first. Each entry shows how long audio was open and the peak RSSI,
+  for example 4s / -93 dBm. The history is kept in RAM and follows the channel and RX frequency.
 - If the channel has an APRS configuration, the APRS line shows the current status or the result of the last
   beacon attempt on that channel, along with the beaconing mode and, in Auto, the time until the next attempt.
   `Sent` means the radio transmitted the beacon. Only an external receiver can confirm reception.
@@ -311,7 +319,7 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   The caller shows within about 0.7 s. Names come from the contacts, the DMR ID database, or the caller's talker alias.
 - Calls go into Last heard. **SK2** calls back the talk group just heard (a private call: the caller).
 - On DMR and P25 channels, the channel screen shows the last two callers of Last heard of that same protocol (callsign
-  and name, how long ago, and the talk group or `PC` of each call). The caller shows there within about 0.7 s.
+  and name, and the talk group or `PC` of each call). The caller shows there within about 0.7 s.
   Display options → **Recent callers** turns the block off (it is on by default); FM, AM, USB, LSB and NXDN channels never show it.
 
 ---
@@ -387,8 +395,8 @@ screen with one more path watched: the **selected path** is the home screen's ch
 - Both paths the same: both panels shown, the same, one path watched; a change shows on both.
 - The paths are watched in turn; a path with a signal is kept while the signal lasts and a moment after (for the
   answer).
-- Each path: channel number or VFO, mode and power; the name large; the receive and transmit frequencies; the
-  timeslot and talk group, or the tone.
+- Each path shows its channel number or VFO, mode, power, name, frequencies and either the timeslot and talk
+  group or the tone. Equal RX and TX frequencies appear once as TX/RX, or as RX when the path is receive-only.
 - A path with a signal: a green bar on its left, its S meter on the last line. A DMR call: the caller's callsign
   replaces the name (its ID when not known), the ID goes top right and the path's name to the left of the header.
 - A green arrow over a clock marks the last path that opened receive audio. It stays after the green bar goes out

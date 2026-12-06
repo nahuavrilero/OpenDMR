@@ -79,6 +79,8 @@
 #define CPS_RAW_CRC           0x80000000 // 'D' 'K': an address with this bit is a raw one of that area
 #define CPS_RADIO_TYPE_DM32   11 // what the OpenDM32 releases report
 #define CPS_FEATURE_ANALOG_PANEL 0x8000 // the CPS can set the analog panel's custom data block
+#define CPS_FEATURE_YSF_ALIASES 0x2000 // the CPS can store YSF aliases
+#define CPS_FEATURE_CALLSIGN_INDEX 0x1000 // the radio supports the indexed ODID area
 #define CPS_FEATURE_BOOT_DURATION 0x4000 // the CPS can set the boot screen duration
 #define CPS_WRITE_PREPARE     1  // 'X': a sector into the buffer
 #define CPS_WRITE_DATA        2  // 'X': bytes into it
@@ -278,7 +280,8 @@ static uint32_t handle_read(void)
 #endif
         build_date_time(radio_info.build_date_time, sizeof(radio_info.build_date_time));
         radio_info.flash_id = flash_part_id();
-        radio_info.features = CPS_FEATURE_ANALOG_PANEL | CPS_FEATURE_BOOT_DURATION;
+        radio_info.features = CPS_FEATURE_ANALOG_PANEL | CPS_FEATURE_BOOT_DURATION | CPS_FEATURE_YSF_ALIASES |
+                              CPS_FEATURE_CALLSIGN_INDEX;
         length = sizeof(radio_info);
         memcpy((uint8_t *)&reply[3], &radio_info, length);
 

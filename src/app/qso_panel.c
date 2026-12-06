@@ -45,9 +45,11 @@
 #include "codeplug.h"
 #include "last_heard.h"
 #include "dmr_ids.h"
+#include "amateur_callsign.h"
 #include "position.h"
 #include "extra_options.h"
 #include "qso_panel.h"
+#include "ysf_aliases.h"
 
 // Fixed lines, whatever is known (the position comes a second or two into a call: nothing moves when it does)
 #define TOP_Y        44  // the channel or VFO name as the VFO screen's "VFO A" (vfo_screen.c TOP_Y), the ID on the right
@@ -70,6 +72,8 @@ static uint32_t info_id = 0; // the caller of info (the database is read once a 
 static bool info_found = false;
 static dmr_ids_info_t info;
 static char country[64];
+static char ysf_caller[AMATEUR_CALLSIGN_SIZE]; // the last YSF source using info
+static uint32_t ysf_db_revision;
 
 // The caller's text of the last heard list ("callsign name ..." of the contacts or the DMR IDs, else the talker
 // alias; the alias first with the TA priorities of the settings), "" when not known
@@ -119,7 +123,8 @@ static void split_callsign(const char *text, char *callsign, size_t callsign_siz
 // The caller's place from the database (ours: tools/ids/id_db.py), the country from the ID when it is not in it
 static void look_up(uint32_t id)
 {
-    if (id != info_id) {
+    if ((id != info_id) || ysf_caller[0]) {
+        ysf_caller[0] = '\0';
         info_id = id;
         info_found = dmr_ids_info(id, &info);
         if (info_found && info.country[0]) {
@@ -127,6 +132,14 @@ static void look_up(uint32_t id)
         } else {
             (void)dmr_ids_country(id, country, sizeof(country));
         }
+    }
+}
+
+static void caller_place(char *place, size_t size)
+{
+    place[0] = '\0';
+    if (!extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (info.city[0] || info.state[0])) {
+        snprintf(place, size, "%.47s%s%.45s", info.city, ((info.city[0] && info.state[0]) ? ", " : ""), info.state);
     }
 }
 
@@ -200,10 +213,10 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     // The caller's lines known
     look_up(call->source);
     details[DETAIL_NAME] = rest;
-    place[0] = '\0';
-    if (info_found && !extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (info.city[0] || info.state[0])) {
-        snprintf(place, sizeof(place), "%.47s%s%.45s", info.city, ((info.city[0] && info.state[0]) ? ", " : ""),
-                 info.state);
+    if (info_found) {
+        caller_place(place, sizeof(place));
+    } else {
+        place[0] = '\0';
     }
     details[DETAIL_PLACE] = place;
     details[DETAIL_COUNTRY] = country;
@@ -263,10 +276,55 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
     draw(&shown, "P25", NULL, NULL, channel_name, power, nac_text);
 }
 
+// The UI task can be preempted by voice decoding. Keep both hits and misses in the shared DMR/YSF detail cache.
+static bool look_up_ysf(const char *src)
+{
+    char callsign[AMATEUR_CALLSIGN_SIZE];
+    uint32_t revision = dmr_ids_revision();
+
+    if (!amateur_callsign_normalize(src, callsign)) {
+        return false;
+    }
+    if ((ysf_db_revision != revision) || strcmp(ysf_caller, callsign)) {
+        strcpy(ysf_caller, callsign);
+        ysf_db_revision = revision;
+        (void)dmr_ids_info_callsign(callsign, &info);
+        if (!info.country[0]) {
+            const char *entity = amateur_callsign_entity(callsign);
+            if (entity) {
+                snprintf(info.country, sizeof(info.country), "~%s", entity);
+            }
+        }
+    }
+    return true;
+}
+
+static void draw_ysf_caller_details(int32_t x, int32_t width)
+{
+    char place[96];
+    caller_place(place, sizeof(place));
+    const char *details[] = {info.name, place, info.country};
+
+    for (unsigned i = 0; i < sizeof(details) / sizeof(details[0]); i++) {
+        if (details[i][0]) {
+            const font_t *font = DETAIL_FONTS[i];
+
+            if ((i == DETAIL_PLACE) && (font_text_width(font, details[i]) > width)) {
+                font = &font_roboto17;
+                if (font_text_width(font, details[i]) > width) {
+                    font = &font_roboto14;
+                }
+            }
+            draw_text_fitted(x, DETAIL_Y[i] + DETAIL_FONTS[i]->ascent - font->ascent, details[i], font, width,
+                             DETAIL_COLOURS[i]);
+        }
+    }
+}
+
 // a call of a mode with callsigns (M17, YSF): src ("" not known yet: the mode's name shown dimmed), to, status_item
-// on the status bar (or NULL), to_right right of the destination (or NULL)
+// on the status bar (or NULL), second below the destination (or NULL), and whether to show YSF caller details
 static void draw_callsign_call(const char *mode, const char *src, const char *to, const char *status_item,
-                               const char *to_right, const char *channel_name, const char *power)
+                               const char *second, const char *channel_name, const char *power, bool show_caller_details)
 {
     const int32_t x = WIDGET_MARGIN;
     const int32_t width = FB_WIDTH - (2 * WIDGET_MARGIN);
@@ -289,15 +347,19 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
     draw_text(x, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), callsign, call_font, FONT_ALIGN_LEFT,
               src[0] ? THEME_COLOUR_TEXT : THEME_COLOUR_TEXT_LABEL);
 
-    draw_hline(x, SEPARATOR_Y, width, THEME_COLOUR_LINE);
-    int32_t lx = x + icons_draw(x, TG_Y + 5, ICONS_TALKGROUP, THEME_COLOUR_TEXT_LABEL) + 8;
+    if (show_caller_details && src[0] && look_up_ysf(src)) {
+        draw_ysf_caller_details(x, width);
+    }
+
+    int32_t y = second ? TG_Y - 26 : TG_Y;
+    draw_hline(x, y - 5, width, THEME_COLOUR_LINE);
+    int32_t lx = x + icons_draw(x, y + 5, ICONS_TALKGROUP, THEME_COLOUR_TEXT_LABEL) + 8;
     int32_t right = x + width;
-    if (to_right) {
-        draw_text(right, TG_Y + 2, to_right, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
-        right -= 80;
+    if (second) {
+        draw_text_fitted(lx, y + 27, second, &font_roboto17, right - lx, THEME_COLOUR_TEXT_LABEL);
     }
     if (to[0]) {
-        draw_text_fitted(lx, TG_Y, to, &font_roboto20, right - lx, THEME_COLOUR_TEXT);
+        draw_text_fitted(lx, y, to, &font_roboto20, right - lx, THEME_COLOUR_TEXT);
     }
     s_meter_draw(S_METER_Y, &meter);
     bottom_bar_draw(&bottom);
@@ -307,17 +369,17 @@ void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const 
 {
     const char *to = (strcmp(call->dst, "ALL") == 0) ? text(TEXT_ALL_CALL) : call->dst;
 
-    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, channel_name, power);
+    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, channel_name, power, false);
 }
 
-void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power)
+void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power, uint8_t tx_dgid)
 {
-    // ten '*' (or not known yet): a group / CQ call
-    const char *to = (!call->dst[0] || (call->dst[0] == '*')) ? text(TEXT_ALL_CALL) : call->dst;
-    char dgid[12];
+    char rx[YSF_DGID_LABEL_SIZE];
+    char tx[YSF_DGID_LABEL_SIZE];
 
-    snprintf(dgid, sizeof(dgid), "DG-ID %u", (unsigned)call->dgid);
-    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, channel_name, power);
+    ysf_dgid_label(rx, sizeof(rx), "RX ", call->dgid);
+    ysf_dgid_label(tx, sizeof(tx), "TX ", tx_dgid);
+    draw_callsign_call("YSF", call->src, rx, call->muted ? "VW" : NULL, tx, channel_name, power, true);
 }
 
 void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, const char *power)

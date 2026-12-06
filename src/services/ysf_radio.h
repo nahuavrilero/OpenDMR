@@ -42,12 +42,13 @@ typedef struct {
     bool muted;    // not V/D mode 1 or 2 (VW, data): not played
     char src[11];  // the caller ("" not known yet: late entry before its FN 1 frame)
     char dst[11];
-    uint8_t dgid;  // its DG-ID (the FICH's squelch code)
+    uint8_t dgid;  // verified RX DG-ID, or YSF_DGID_UNKNOWN
 } ysf_call_t;
 
-void ysf_radio_start(void);
+void ysf_radio_start(uint32_t frequency);
 void ysf_radio_stop(void);
 bool ysf_radio_call(ysf_call_t *out);     // the call now (false: none)
+bool ysf_radio_last_dgid(uint32_t frequency, uint8_t *dgid);
 bool ysf_radio_heard_within(uint32_t ms); // a frame decoded in the last ms (the scan)
 // The channel's DG-ID (tx_target_apply()): transmitted; any received (the call's shown)
 void ysf_radio_set_dgid(uint8_t dgid);

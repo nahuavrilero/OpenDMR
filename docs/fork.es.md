@@ -32,6 +32,9 @@ usá **Escribir radio** después de editar.
   predeterminado es 1,8 segundos. El ajuste también está en **Radio options → Boot duration** en el handy.
   Activá **Pantalla de inicio** en los ajustes de radio y cargá una imagen para que se muestre. Podés saltarla
   con una tecla.
+- **Canales** y **VFO** permiten elegir **YSF**, configurar el **DG-ID de TX** (0–99) con sugerencias de alias
+  y ajustar el squelch. El editor muestra el ancho de banda fijo de 12,5 kHz. El indicativo se edita en
+  **General → Identidad**. El CSV de canales conserva el DG-ID y el squelch.
 - **Ajustes de radio → Panel analógico** permite habilitar por separado el diagnóstico de recepción, las últimas
   recepciones y el estado APRS. Los dos ajustes del CPS requieren un firmware compatible.
 
@@ -68,6 +71,6 @@ La primera compilación incluye P25. La segunda genera una salida separada ident
 Con esa variante, las memorias P25 se conservan en el codeplug pero quedan inactivas. YSF sigue usando la
 corrección de errores compartida del submódulo P25.
 
-El script imprime las rutas de salida. Por defecto guarda los builds, el CPS y las dependencias en
-`~/Work/OpenDMR-build`. Se puede cambiar con `OPENDMR_BUILD_DIR`. La primera compilación requiere acceso a
+El script imprime las rutas de salida. Por defecto guarda los builds de firmware y el CPS en
+`~/Work/OpenDMR-build/builds/` y las dependencias en `~/Work/OpenDMR-build/dependencies/`. Se puede cambiar con `OPENDMR_BUILD_DIR`. La primera compilación requiere acceso a
 GitHub si los submódulos o las fuentes del CPS todavía no están disponibles localmente.

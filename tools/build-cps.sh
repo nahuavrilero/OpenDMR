@@ -18,12 +18,13 @@ fi
 staging=$(mktemp -d "$build_home/.cps-XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 git -C "$source_repo" archive "$revision" | tar -x -C "$staging"
-for change in analog-panel boot-duration responsive-ui; do
+for change in analog-panel boot-duration responsive-ui ysf ysf-aliases ysf-channel-options callsign-index; do
     git -C "$staging" apply --whitespace=error "$repo/tools/cps/v0.13.1-$change.patch"
 done
 python3 -B "$staging/build.py"
 
-output="$build_home/opendmr-cps-nahu.html"
+mkdir -p -- "$build_home/builds"
+output="$build_home/builds/opendmr-cps-nahu.html"
 {
     cat "$staging/opendmr-cps-debug.html"
     printf '\n<!--\n'

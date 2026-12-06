@@ -1,0 +1,130 @@
+diff --git i/js/app.js w/js/app.js
+index 3d0e9da..e3efd08 100644
+--- i/js/app.js
++++ w/js/app.js
+@@ -293,4 +293,18 @@ function powerSelect(ch, vfo, set) {
+ }
+
++function channelSquelch(ch, set) {
++    const levels = Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%']);
++    return field(t('squelch'), select([[0, t('fromRadio')], ...levels], ch.squelch, (v) => set(+v)));
++}
++
++function ysfDgidEditor(ch, set) {
++    const input = valueInput(ch.dgid, set, intRange(0, YSF_DGID_MAX));
++    const aliases = codeplug.ysfAliases ?? [];
++    const presets = el('datalist', {id: 'ysf-channel-dgids'},
++        aliases.map(({dgid, name}) => el('option', {value: dgid, label: name})));
++    input.setAttribute('list', presets.id);
++    return field(t('ysfDgid'), el('div', {}, input, presets), {help: 'helpYsfDgid'});
++}
++
+ function channelEditor(ch, opts) {
+     const box = el('div');
+@@ -325,6 +339,8 @@ function channelEditor(ch, opts) {
+             )),
+             ysf ? el('div', {class: 'section'}, el('h4', {}, 'YSF'), el('div', {class: 'fields'},
+-                field(t('ysfDgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)), {help: 'helpYsfDgid'}),
++                ysfDgidEditor(ch, set('dgid')),
+                 field(t('callsign'), el('span', {class: 'dim'}, codeplug.general.callsign || '—'), {help: 'helpYsfCallsign'}),
++                field(t('bandwidth'), el('span', {class: 'dim'}, '12.5 kHz')),
++                channelSquelch(ch, set('squelch')),
+             )) : analog ? el('div', {class: 'section'}, el('h4', {}, t('secAnalog')), el('div', {class: 'fields'},
+                 field(t('rxTone'), select(tones, ch.rxTone, set('rxTone'))),
+@@ -332,6 +348,5 @@ function channelEditor(ch, opts) {
+                 ch.mode === 'FM' ? field(t('bandwidth'), select([[0, t('narrow')], [1, t('wideBw')]], ch.wide ? 1 : 0,
+                     (v) => set('wide')(v === '1'))) : null,
+-                field(t('squelch'), select([[0, t('fromRadio')], ...Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%'])],
+-                    ch.squelch, (v) => set('squelch')(+v))),
++                channelSquelch(ch, set('squelch')),
+             )) : el('div', {class: 'section'}, el('h4', {}, t(p25 ? 'secP25' : nxdn ? 'secNxdn' : m17 ? 'secM17' : 'secDmr')),
+                 el('div', {class: 'fields'},
+@@ -369,5 +384,5 @@ function channelEditor(ch, opts) {
+                 check(t('vox'), ch.vox, set('vox')),
+                 field(t('aprsConfig'), select([[0, t('none')], ...codeplug.aprsConfigs.map((c) => [c.index, c.name])],
+-                    ch.aprs, (v) => set('aprs')(+v)), {wide: true, help: 'helpChannelAprs'}),
++                    ch.aprs, (v) => set('aprs')(+v)), {wide: true, help: ysf ? 'helpYsfChannelAprs' : 'helpChannelAprs'}),
+                 opts.vfo ? null : field(t('latitude'), valueInput(ch.latitude, set('latitude'), parseDegrees(90), showDegrees),
+                     {help: 'helpChannelPlace'}),
+diff --git i/js/codeplug/csv.js w/js/codeplug/csv.js
+index dd60051..f42d71f 100644
+--- i/js/codeplug/csv.js
++++ w/js/codeplug/csv.js
+@@ -156,5 +156,5 @@ function channelRow(ch, cp) {
+         ch.number, ch.name, ({FM: 'Analogue', DMR: 'Digital'})[ch.mode] ?? ch.mode,
+         (ch.rx / 1e6).toFixed(5), (ch.tx / 1e6).toFixed(5),
+-        analog ? (ch.wide ? '25' : '12.5') : '',
++        ysf ? '12.5' : analog ? (ch.wide ? '25' : '12.5') : '',
+         dmr ? ch.colourCode : '', dmr ? ch.timeslot : '',
+         (analog || ysf) ? '' : (contact ?? 'None'), (analog || ysf) ? '' : (group ?? 'None'),
+@@ -162,5 +162,5 @@ function channelRow(ch, cp) {
+         dmr ? TA_TX[ch.taTx1] : '', dmr ? TA_TX[ch.taTx2] : '',
+         analog ? (ch.rxTone || 'None') : '', analog ? (ch.txTone || 'None') : '',
+-        analog ? squelchText(ch.squelch) : '',
++        (analog || ysf) ? squelchText(ch.squelch) : '',
+         OPENGD77_POWER[ch.power] ?? 'Master',
+         yesNo(ch.rxOnly), yesNo(ch.zoneSkip), yesNo(ch.allSkip), ch.tot, ch.vox ? 'On' : 'Off',
+@@ -587,4 +587,7 @@ export function importCsv(cp, files, {replace = false, newChannel}) {
+                 ch.wide = bw !== '12.5';
+             }
++            if (ch.mode === 'YSF') {
++                ch.wide = false;
++            }
+             const cc = r.cell('Colour Code', 'Color Code');
+             ch.colourCode = cc === '' ? 1 : number(cc, 0, 15);
+diff --git i/js/i18n.js w/js/i18n.js
+index 39d7277..c94a5e7 100644
+--- i/js/i18n.js
++++ w/js/i18n.js
+@@ -611,4 +611,8 @@ const TEXTS = {
+         'The APRS configuration this channel\'s beacons use (set on the APRS page). The beacon interval, automatic or manual, are in Radio settings, APRS.',
+         'La configuración APRS que usan las balizas de este canal (definida en la página APRS). El intervalo de baliza, automático o manual, está en Ajustes de radio, APRS.'],
++    helpYsfChannelAprs: [
++        '在 YSF 信道发送 AFSK 信标时，请在 APRS 配置中设置发射频率，并选择手动、自动或 SmartBeaconing 模式。',
++        'For AFSK beacons from a YSF channel, set a transmit frequency in the APRS profile and use Manual, Auto or Smart mode.',
++        'Para enviar balizas AFSK desde un canal YSF, configurá una frecuencia de TX en el perfil APRS y elegí Manual, Auto o Smart.'],
+     helpChannelPlace: [
+         '这个信道（中继台）的位置，十进制度数，空 = 没有。勾上「用这个位置」后，电台可以按离你的距离给区域里的信道排序。',
+diff --git i/tools/web/tests/test-ysf.mjs w/tools/web/tests/test-ysf.mjs
+index 20588e3..ab95b11 100644
+--- i/tools/web/tests/test-ysf.mjs
++++ w/tools/web/tests/test-ysf.mjs
+@@ -9,4 +9,9 @@ cp.channels = MODES.map((mode, i) => Object.assign(Codeplug.newChannel(i + 1), {
+     mode, dgid: 42, nac: 0xABC, ran: 35, can: 8, colourCode: 2,
+ }));
++const channelSettings = {
++    rx: 433450000, tx: 434000000, power: 3, tot: 60, step: 6250, squelch: 8,
++    rxOnly: true, zoneSkip: true, allSkip: true, vox: true, beep: false, eco: false,
++};
++Object.assign(cp.channels.find((ch) => ch.mode === 'YSF'), channelSettings);
+ cp.vfos[0].mode = 'YSF';
+ cp.vfos[0].dgid = 0;
+@@ -36,4 +41,7 @@ assert.equal(channelInMode('M17').can, 8);
+ assert.equal(channelInMode('YSF').dgid, 42);
+ assert.equal(channelInMode('YSF').colourCode, 1);
++for (const [key, value] of Object.entries(channelSettings)) {
++    assert.equal(channelInMode('YSF')[key], value, key);
++}
+
+ // Early YSF memories can have an untagged colour code. Out-of-range bytes also default to zero.
+@@ -70,10 +78,18 @@ const files = exportCsv(cp);
+ const rows = parseCsv(files.find((file) => file.name === 'Channels.csv').text);
+ assert.equal(rows[0].at(-1), 'DG-ID');
+-assert.equal(rows.find((row) => row[2] === 'YSF').at(-1), '42');
++const ysfRow = rows.find((row) => row[2] === 'YSF');
++assert.equal(ysfRow.at(-1), '42');
++assert.equal(ysfRow[rows[0].indexOf('Bandwidth (kHz)')], '12.5');
++assert.equal(ysfRow[rows[0].indexOf('Squelch')], '35%');
+ assert.equal(rows.find((row) => row[2] === 'Digital').at(-1), '');
+ const imported = new Codeplug();
+ const options = {replace: true, newChannel: Codeplug.newChannel};
+ assert.deepEqual(importCsv(imported, files, options).errors, []);
+-assert.equal(imported.channels.find((ch) => ch.mode === 'YSF').dgid, 42);
++const importedYsf = imported.channels.find((ch) => ch.mode === 'YSF');
++assert.equal(importedYsf.dgid, 42);
++assert.equal(importedYsf.wide, false);
++for (const [key, value] of Object.entries(channelSettings)) {
++    assert.equal(importedYsf[key], value, key);
++}
+ imported.store();
+ assert.equal(new Codeplug(imported.img).channels.find((ch) => ch.mode === 'YSF').dgid, 42);

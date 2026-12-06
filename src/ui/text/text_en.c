@@ -496,4 +496,6 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_APRS_UNAVAILABLE] = "Unavailable",
     [TEXT_APRS_NO_POSITION] = "No position",
     [TEXT_APRS_READY] = "Ready",
+    [TEXT_YSF_SELECT_DGID] = "Select DG-ID",
+    [TEXT_YSF_NO_LAST_DGID] = "No YSF DG-ID heard",
 };

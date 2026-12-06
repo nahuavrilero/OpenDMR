@@ -45,13 +45,13 @@ static const int16_t row_heights[ROWS] = {24, 44, 30, 32, 34, 44};
 #define FREQ_CHIP_PAD     4
 #define RECENT_ROW_HEIGHT 22
 
-// The RX (green) / TX (red) label, the frequency after it, "MHz" at its baseline; both labels as wide, the
-// frequencies one under the other
-static void draw_frequency(int32_t y, const char *frequency, bool tx)
+// Match the split RX/TX label widths so the two frequencies line up.
+static void draw_frequency(int32_t y, const char *frequency, bool tx, bool simplex)
 {
     const font_t *font = &font_roboto22;
-    const char *label = text(tx ? TEXT_UI_TX : TEXT_UI_RX);
-    int32_t rx_w = font_text_width(&font_roboto17_bold, text(TEXT_UI_RX));
+    const char *rx = simplex ? "TX/RX" : text(TEXT_UI_RX);
+    const char *label = tx ? text(TEXT_UI_TX) : rx;
+    int32_t rx_w = font_text_width(&font_roboto17_bold, rx);
     int32_t tx_w = font_text_width(&font_roboto17_bold, text(TEXT_UI_TX));
     int32_t chip_w = ((rx_w > tx_w) ? rx_w : tx_w) + (2 * FREQ_CHIP_PAD);
     int32_t cap = (font->ascent * 3) / 4;                                // the digits' height
@@ -63,10 +63,8 @@ static void draw_frequency(int32_t y, const char *frequency, bool tx)
               &font_roboto17_bold, FONT_ALIGN_CENTER, (tx ? THEME_COLOUR_WHITE : THEME_COLOUR_BACKGROUND));
     end = font_draw_text(WIDGET_MARGIN + chip_w + 8, y, frequency, font, FONT_ALIGN_LEFT,
                          theme_colour(THEME_COLOUR_TEXT));
-    if (frequency[0] != '-') {
-        draw_text(end + 6, y + font->ascent - font_roboto17.ascent, "MHz", &font_roboto17, FONT_ALIGN_LEFT,
-                  THEME_COLOUR_TEXT_LABEL);
-    }
+    draw_text(end + 6, y + font->ascent - font_roboto17.ascent, "MHz", &font_roboto17, FONT_ALIGN_LEFT,
+              THEME_COLOUR_TEXT_LABEL);
 }
 
 static void draw_status_row(int32_t y, const char *left, const char *right, theme_colour_t right_colour)
@@ -197,10 +195,10 @@ void channel_panel_draw(const channel_panel_data_t *data)
     }
 
     if (data->frequency && !rows[ROW_RX].removed) {
-        draw_frequency(rows[ROW_RX].y, data->frequency, false);
+        draw_frequency(rows[ROW_RX].y, data->frequency, false, data->simplex);
     }
     if (data->tx_frequency && !rows[ROW_TX].removed) {
-        draw_frequency(rows[ROW_TX].y, data->tx_frequency, true);
+        draw_frequency(rows[ROW_TX].y, data->tx_frequency, true, false);
     }
 
     const int32_t separator_y = rows[ROW_LINE].y;
@@ -222,7 +220,12 @@ void channel_panel_draw(const channel_panel_data_t *data)
                   8;
         }
 
-        if (data->line_text) {
+        if (data->line_text && !data->line_right && !data->line_detail) {
+            int32_t available = FB_WIDTH - WIDGET_MARGIN - lx;
+            const font_t *fitted = (font_text_width(font, data->line_text) <= available) ? font : &font_roboto17;
+            draw_text_fitted(lx, line_y + font->ascent - fitted->ascent, data->line_text, fitted, available,
+                             THEME_COLOUR_TEXT);
+        } else if (data->line_text) {
             lx = font_draw_text(lx, line_y, data->line_text, font, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT)) +
                  10;
         }
@@ -254,10 +257,8 @@ void channel_panel_draw(const channel_panel_data_t *data)
          row++) {
         const char *name = data->recent[row];
         const char *detail = data->recent_detail[row];
-        const char *when = data->recent_when[row];
         int32_t y = rows[ROW_RECENT].y + (row * RECENT_ROW_HEIGHT);
         int32_t lx = x;
-        int32_t right_width;
         int32_t detail_width;
         int32_t name_width;
 
@@ -267,18 +268,14 @@ void channel_panel_draw(const channel_panel_data_t *data)
         lx += icons_draw(lx, y + ((font_roboto17.line_height - ICONS_SIZE) / 2) + 1, ICONS_HISTORY,
                          THEME_COLOUR_TEXT_LABEL) +
               8;
-        right_width = when ? font_text_width(&font_roboto17, when) : 0;
         detail_width = detail ? (font_text_width(&font_roboto14, detail) + 8) : 0;
-        name_width = (FB_WIDTH - WIDGET_MARGIN) - lx - detail_width - ((right_width > 0) ? (right_width + 8) : 0);
+        name_width = FB_WIDTH - WIDGET_MARGIN - lx - detail_width;
         if (name_width > 0) {
             draw_text_fitted(lx, y, name, &font_roboto17, name_width, THEME_COLOUR_TEXT);
         }
         if (detail) {
             draw_text(lx + name_width + 4, y + 3, detail, &font_roboto14, FONT_ALIGN_LEFT,
                       THEME_COLOUR_TEXT_SECOND);
-        }
-        if (when) {
-            draw_text(FB_WIDTH - WIDGET_MARGIN, y, when, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
         }
     }
 }

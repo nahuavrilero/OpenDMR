@@ -73,6 +73,7 @@
 #include "cps_screen.h"
 #include "security.h"
 #include "extra_options.h"
+#include "ysf_aliases.h"
 #include "pin_screen.h"
 #include "lock_screen.h"
 #include "boot_screen.h"
@@ -105,6 +106,7 @@ int main(void)
     debug_log_init();
     security_load();
     extra_options_load();
+    ysf_aliases_init();
     sms_init();
     panel_init();
     theme_init();

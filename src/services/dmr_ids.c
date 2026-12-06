@@ -44,6 +44,7 @@
 #include "codeplug.h"
 #include "dmr_ids.h"
 #include "dmr_countries.h"
+#include "amateur_callsign.h"
 
 #define FLASH_PART          0x20000 // the CPS's STM32_FLASH_ADDRESS_OFFSET (codeplug.c FLASH_PART_OFFSET)
 #define LOCATION_1          (FLASH_PART + 0x30000)
@@ -76,11 +77,17 @@ static struct {
 // ---- Ours (tools/ids/id_db.py, its layout there): the header in the window's last sector, the rest below it
 
 #define NEW_HEADER     (FLASH_WINDOW_SIZE - FLASH_SECTOR_SIZE)
+#define NEW_MIN_BASE   0x400000 // after the OpenGD77 area used by the web CPS
 #define NEW_BLOCK      4096
 #define NEW_BLOCK_MARK 0xD1
 #define NEW_CHUNK      16 // a list's entries from each 16th
 #define NEW_IDS        10000000
 #define NEW_TEXT_MAX   80 // an entry of a list: 2 + 60 bytes from the tool
+
+#define CALL_INDEX_MAGIC       0x31584943U // "CIX1"
+#define CALL_MIN_BUCKETS       16
+#define CALL_MAX_BUCKETS       4096
+#define CALL_MAX_CANDIDATES    16
 
 enum { FIELD_DELTA = 0, FIELD_CALL, FIELD_NAME, FIELD_PLACE, FIELD_OTHER, FIELDS };
 
@@ -93,7 +100,7 @@ typedef struct {
     uint32_t countries;
     uint32_t base;
     uint32_t size;
-    uint32_t reserved2;
+    uint32_t callsigns;     // optional CIX1 index, 0 in older ODID databases
     uint32_t index;         // from the base, as all the offsets
     uint32_t prefix;        // 1000 bytes
     uint32_t country_names; // list
@@ -108,6 +115,7 @@ _Static_assert(sizeof(new_header_t) == 80, "tools/ids/id_db.py header");
 
 static new_header_t ours;
 static bool ours_valid = false;
+static volatile uint32_t revision;
 
 static uint32_t ours_u32(uint32_t offset)
 {
@@ -121,7 +129,8 @@ static void ours_init(void)
 {
     ours_valid = flash_read(NEW_HEADER, (uint8_t *)&ours, sizeof(ours)) && (memcmp(ours.magic, "ODID", 4) == 0) &&
                  (ours.version == 1) && (ours.records > 0) && (ours.blocks > 0) && (ours.countries < 255) &&
-                 (ours.base + ours.size == NEW_HEADER) && (ours.size <= NEW_HEADER);
+                 (ours.base >= NEW_MIN_BASE) && (ours.base < NEW_HEADER) && (ours.size == NEW_HEADER - ours.base) &&
+                 (ours.blocks <= ours.size / NEW_BLOCK);
     for (int f = 0; ours_valid && (f < FIELDS); f++) {
         for (int c = 0; c < 4; c++) {
             ours_valid = ours_valid && (ours.classes[f][c] <= 24);
@@ -258,7 +267,8 @@ static bool ours_info(uint32_t id, dmr_ids_info_t *info)
     uint32_t call_prefix = 0; // 0: call_text is the whole callsign
     char call_text[sizeof(info->callsign)] = "";
     uint32_t name_no = 0; // 0: info->name has it
-    uint32_t place_country = 0xFF;
+    uint32_t place_symbol = 0;
+    uint32_t place_id = 0;
     uint32_t place_no = 0;
 
     if ((id < ours_u32(ours.index)) || (id >= NEW_IDS)) {
@@ -305,17 +315,19 @@ static bool ours_info(uint32_t id, dmr_ids_info_t *info)
         }
         name_no = get_number(&r, FIELD_NAME);
         if (name_no == 0) {
-            get_text(&r, info->name, sizeof(info->name));
+            if (current == id) {
+                get_text(&r, info->name, sizeof(info->name));
+            } else {
+                uint32_t length = get_bits(&r, 8);
+                r.bit += 8 * length;
+            }
         }
         symbol = get_number(&r, FIELD_PLACE);
-        if (symbol == 1) {
-            uint32_t other = ours_u32(ours.other + (4 * get_number(&r, FIELD_OTHER)));
-
-            place_country = other >> 24;
-            place_no = other & 0xFFFFFF;
-        } else if (symbol >= 2) {
-            place_country = ours_country(current);
-            place_no = symbol - 2;
+        if (symbol) {
+            // "Same place" can refer to an earlier ID. Save its reference and read the table once for the result.
+            place_symbol = symbol;
+            place_id = current;
+            place_no = (symbol == 1) ? get_number(&r, FIELD_OTHER) : symbol - 2;
         }
         if (r.failed || (current > id)) {
             return false;
@@ -343,6 +355,15 @@ static bool ours_info(uint32_t id, dmr_ids_info_t *info)
     }
     if ((name_no > 0) && !list_entry(ours.names, name_no - 1, info->name, sizeof(info->name))) {
         return false;
+    }
+    uint32_t place_country = 0xFF;
+    if (place_symbol == 1) {
+        uint32_t other = ours_u32(ours.other + (4 * place_no));
+
+        place_country = other >> 24;
+        place_no = other & 0xFFFFFF;
+    } else if (place_symbol >= 2) {
+        place_country = ours_country(place_id);
     }
     if (place_country < ours.countries) {
         char place[NEW_TEXT_MAX + 1];
@@ -384,6 +405,7 @@ void dmr_ids_init(void)
 
     memset(&db, 0, sizeof(db));
     ours_init();
+    revision++;
     // Not the old "ID" tag: too many corrupted databases had it
     if (!flash_read(LOCATION_1, header, sizeof(header)) || (header[0] != 'I') || (header[1] != 'd')) {
         return;
@@ -428,6 +450,88 @@ bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info)
         return false;
     }
     if (ours_info(id, info) || ((person(id) != id) && ours_info(person(id), info))) {
+        return true;
+    }
+    memset(info, 0, sizeof(*info));
+    return false;
+}
+
+uint32_t dmr_ids_revision(void)
+{
+    return revision;
+}
+
+static bool callsign_lookup(const char *call, dmr_ids_info_t *info)
+{
+    uint32_t offset = ours.callsigns;
+    uint32_t hash = 2166136261U;
+    uint32_t header[3]; // magic, number of entries, number of hash buckets
+    uint32_t limits[2];
+    uint32_t packed;
+
+    if (!ours_valid || !offset || (offset < ours.other) || (offset > ours.size) ||
+        (ours.size - offset < sizeof(header)) ||
+        !flash_read(ours.base + offset, (uint8_t *)header, sizeof(header)) || (header[0] != CALL_INDEX_MAGIC)) {
+        return false;
+    }
+
+    uint32_t count = header[1];
+    uint32_t buckets = header[2];
+    if (!count || (count > ours.records) || (buckets < CALL_MIN_BUCKETS) ||
+        (buckets > CALL_MAX_BUCKETS) || (buckets & (buckets - 1))) {
+        return false;
+    }
+    offset += sizeof(header);
+    uint32_t directory_size = sizeof(uint32_t) * (buckets + 1);
+    if ((directory_size > ours.size - offset) ||
+        (count > (ours.size - offset - directory_size) / sizeof(uint32_t))) {
+        return false;
+    }
+    for (const char *p = call; *p; p++) {
+        hash = (hash ^ (uint8_t)*p) * 16777619U;
+    }
+
+    uint32_t bucket = hash & (buckets - 1);
+    if (!flash_read(ours.base + offset + (4 * bucket), (uint8_t *)limits, sizeof(limits)) ||
+        (limits[0] > limits[1]) || (limits[1] > count)) {
+        return false;
+    }
+    offset += directory_size;
+    uint32_t tag = hash >> 24;
+    uint32_t lo = limits[0];
+    uint32_t hi = limits[1];
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) / 2);
+        if (!flash_read(ours.base + offset + (4 * mid), (uint8_t *)&packed, sizeof(packed))) {
+            return false;
+        }
+        if ((packed >> 24) < tag) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+
+    char normalized[AMATEUR_CALLSIGN_SIZE];
+    for (unsigned n = 0; (n < CALL_MAX_CANDIDATES) && (lo < limits[1]); n++, lo++) {
+        if (!flash_read(ours.base + offset + (4 * lo), (uint8_t *)&packed, sizeof(packed)) ||
+            ((packed >> 24) != tag)) {
+            break;
+        }
+        if (ours_info(packed & 0xFFFFFFU, info) && amateur_callsign_normalize(info->callsign, normalized) &&
+            !strcmp(normalized, call)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool dmr_ids_info_callsign(const char *text, dmr_ids_info_t *info)
+{
+    char call[AMATEUR_CALLSIGN_SIZE];
+
+    if (amateur_callsign_normalize(text, call) &&
+        (callsign_lookup(call, info) || (amateur_callsign_strip_portable(call) && callsign_lookup(call, info)))) {
         return true;
     }
     memset(info, 0, sizeof(*info));

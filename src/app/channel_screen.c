@@ -74,6 +74,8 @@
 #include "tx_target.h"
 #include "number_entry.h"
 #include "ysf_hash.h"
+#include "ysf_destinations.h"
+#include "ysf_aliases.h"
 #include "fm_radio.h"
 #include "contacts.h"
 #include "aprs_rx.h"
@@ -87,7 +89,6 @@
 #define SQUELCH_PERCENT_STEP 5
 #define FLAG2_TIMESLOT_2     0x40
 #define FLAG4_BANDWIDTH_25K  0x02
-#define FLAG4_RX_ONLY        0x04 // services/radio_internal.h
 #define FLAG1_FORCE_DMO      0x04 // libre_dmr_flag1
 #define SIDE_KEYS            (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)
 
@@ -110,7 +111,6 @@ static int direct_channel = 0;     // a channel number being typed
 static last_heard_entry_t recent_entry; // 80 bytes: not on the UI task stack
 static char recent_name[CHANNEL_PANEL_RECENT][LAST_HEARD_TEXT_SIZE];
 static char recent_detail[CHANNEL_PANEL_RECENT][16];
-static char recent_when[CHANNEL_PANEL_RECENT][16];
 
 // The squelch, power, mode, bandwidth and DG-ID changed with the keys on this screen: the channel's for now, never
 // written (only the channel details write a channel). Gone with another channel, the VFO, the channel details or power
@@ -668,7 +668,7 @@ static bool do_action(keymap_action_t action)
     switch (action) {
         case KEYMAP_NUMBER_ENTRY:
             if (channel.mode == CODEPLUG_MODE_YSF) {
-                number_entry_open_dgid(codeplug_ysf_dgid(&channel), set_dgid); // YSF has no TG: its DG-ID
+                ysf_destinations_open(codeplug_ysf_dgid(&channel), set_dgid);
             } else {
                 ui_push(&number_entry_screen, analog ? NUMBER_ENTRY_DTMF : NUMBER_ENTRY_TX_TARGET);
             }
@@ -723,7 +723,11 @@ static bool do_action(keymap_action_t action)
             zone_step((action == KEYMAP_ZONE_UP) ? 1 : -1);
             return true;
         case KEYMAP_TG_FROM_CALL:
-            reply_to_call();
+            if (has_channel && channel.mode == CODEPLUG_MODE_YSF) {
+                ysf_reply_to_last(radio_ch.rx_freq, set_dgid);
+            } else {
+                reply_to_call();
+            }
             break;
         case KEYMAP_FM_RADIO:
             ui_push(&fm_radio_screen, NULL);
@@ -946,13 +950,11 @@ static bool handle(const ui_event_t *ev)
 }
 
 // The power of the bottom bar: the channel's, else the settings'; "Rx only" when it can't transmit
-static const char *power_text(void)
+static const char *power_text(bool can_transmit)
 {
     int power = (channel.libre_dmr_power != 0) ? (channel.libre_dmr_power - 1) : settings.tx_power_level;
 
-    return (codeplug_mode_can_transmit(channel.mode) && codeplug_frequency_can_transmit(channel.tx_freq))
-               ? bottom_bar_power_label((power < 10) ? power : 9)
-               : text(TEXT_RX_ONLY); // AM, USB, LSB; the aviation band
+    return can_transmit ? bottom_bar_power_label((power < 10) ? power : 9) : text(TEXT_RX_ONLY);
 }
 
 typedef struct {
@@ -1006,18 +1008,14 @@ static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *label
         }
     }
     if (visible & ANALOG_PANEL_HISTORY) {
-        uint32_t now = systime_get_ms();
-
         panel->rx_history[0] = "--";
         for (uint8_t i = 0; i < rx.count; i++) {
             const radio_rx_entry_t *entry = &rx.recent[i];
-            char age[12];
             char duration[12];
 
-            format_interval(age, sizeof(age), (now - entry->ended_ms) / 1000, false);
             format_interval(duration, sizeof(duration), entry->duration_ms / 1000 + (entry->duration_ms % 1000 != 0),
                             false);
-            snprintf(labels->history[i], sizeof(labels->history[i]), "%s/%s/%d", age, duration, entry->peak_dbm);
+            snprintf(labels->history[i], sizeof(labels->history[i]), "%s / %d dBm", duration, entry->peak_dbm);
             panel->rx_history[i] = labels->history[i];
         }
     }
@@ -1038,8 +1036,8 @@ static void analog_panel(channel_panel_data_t *panel, analog_panel_text_t *label
             }
         }
     }
-    if (panel->rx_dbm || panel->rx_history[0] || panel->aprs_status || panel->line_packet) {
-        ui_timer_start(1000); // elapsed time of receptions and the next APRS beacon while the channel is idle
+    if (panel->rx_dbm || panel->aprs_status || panel->line_packet) {
+        ui_timer_start(1000); // RSSI, APRS packet pages and the beacon countdown
     }
     if (!panel->rx_dbm && !panel->rx_history[0] && !panel->aprs_status) {
         panel->removed |= CHANNEL_PANEL_RECENT_ROWS;
@@ -1057,12 +1055,12 @@ static void draw(void)
     char freq[24];
     char tx_freq[24];
     char line[24];
-    char cc_text[16];
+    char cc_text[YSF_DGID_LABEL_SIZE];
     char detail[24];
     char squelch[24];
     char packet[APRS_RX_TEXT_SIZE];
     analog_panel_text_t analog;
-    uint32_t now = systime_get_ms();
+    bool can_transmit = has_channel && radio_channel_can_transmit(&radio_ch);
     dmr_call_t call;
     p25_call_t p25;
     nxdn_call_t nxdn;
@@ -1071,27 +1069,27 @@ static void draw(void)
 
     if ((channel.mode == CODEPLUG_MODE_DMR) && dmr_call(&call)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw(&call, name, codeplug_colour_code(&channel), power_text());
+        qso_panel_draw(&call, name, codeplug_colour_code(&channel), power_text(can_transmit));
         return;
     }
     if ((channel.mode == CODEPLUG_MODE_P25) && p25_radio_call(&p25) && (p25.src != 0)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw_p25(&p25, name, power_text());
+        qso_panel_draw_p25(&p25, name, power_text(can_transmit));
         return;
     }
     if ((channel.mode == CODEPLUG_MODE_NXDN) && nxdn_radio_call(&nxdn) && (nxdn.src != 0)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw_nxdn(&nxdn, name, power_text());
+        qso_panel_draw_nxdn(&nxdn, name, power_text(can_transmit));
         return;
     }
     if ((channel.mode == CODEPLUG_MODE_M17) && m17_radio_call(&m17) && m17.src[0]) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw_m17(&m17, name, power_text());
+        qso_panel_draw_m17(&m17, name, power_text(can_transmit));
         return;
     }
     if ((channel.mode == CODEPLUG_MODE_YSF) && ysf_radio_call(&ysf)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw_ysf(&ysf, name, power_text());
+        qso_panel_draw_ysf(&ysf, name, power_text(can_transmit), codeplug_ysf_dgid(&channel));
         return;
     }
     meter.active = true;
@@ -1113,16 +1111,15 @@ static void draw(void)
     }
     snprintf(freq, sizeof(freq), "%lu.%04lu", (unsigned long)(radio_ch.rx_freq / 100000), // "MHz": channel_panel.c
              (unsigned long)((radio_ch.rx_freq % 100000) / 10));
-    if (radio_ch.flag4 & FLAG4_RX_ONLY) {
-        snprintf(tx_freq, sizeof(tx_freq), "--");
-    } else {
-        snprintf(tx_freq, sizeof(tx_freq), "%lu.%04lu", (unsigned long)(radio_ch.tx_freq / 100000),
-                 (unsigned long)((radio_ch.tx_freq % 100000) / 10));
-    }
     panel.zone = zone_text;
     panel.name = name;
     panel.frequency = freq;
-    panel.tx_frequency = tx_freq;
+    panel.simplex = can_transmit && (radio_ch.rx_freq == radio_ch.tx_freq);
+    if (can_transmit && !panel.simplex) {
+        snprintf(tx_freq, sizeof(tx_freq), "%lu.%04lu", (unsigned long)(radio_ch.tx_freq / 100000),
+                 (unsigned long)((radio_ch.tx_freq % 100000) / 10));
+        panel.tx_frequency = tx_freq;
+    }
     // rows hidden by the display options: their room goes to the name (channel_panel.c)
     if (extra_option(EXTRA_OPTION_HIDE_FREQUENCY)) {
         panel.removed |= CHANNEL_PANEL_FREQUENCIES;
@@ -1191,10 +1188,9 @@ static void draw(void)
         bottom.item2 = "12.5K";
     } else if (channel.mode == CODEPLUG_MODE_YSF) {
         // YSF: to ALL (ysf_radio.h), the DG-ID on its line
-        snprintf(cc_text, sizeof(cc_text), "DG-ID %u", (unsigned)codeplug_ysf_dgid(&channel));
+        ysf_dgid_label(cc_text, sizeof(cc_text), "TX ", codeplug_ysf_dgid(&channel));
         panel.line_icon = ICONS_TALKGROUP;
-        panel.line_text = text(TEXT_ALL);
-        panel.line_right = cc_text;
+        panel.line_text = cc_text;
         bottom.mode = "YSF";
         bottom.item2 = "12.5K";
     } else {
@@ -1255,8 +1251,6 @@ static void draw(void)
             }
             last_heard_format_caller(&recent_entry, recent_name[panel.recent_count],
                                      sizeof(recent_name[panel.recent_count]));
-            last_heard_format_elapsed(&recent_entry, now, recent_when[panel.recent_count],
-                                      sizeof(recent_when[panel.recent_count]));
             if ((recent_entry.tg_or_pc >> 24) == LAST_HEARD_PC_FLAG) {
                 snprintf(recent_detail[panel.recent_count], sizeof(recent_detail[panel.recent_count]), "%s",
                          text(TEXT_PC));
@@ -1266,12 +1260,11 @@ static void draw(void)
             }
             panel.recent[panel.recent_count] = recent_name[panel.recent_count];
             panel.recent_detail[panel.recent_count] = recent_detail[panel.recent_count];
-            panel.recent_when[panel.recent_count] = recent_when[panel.recent_count];
             panel.recent_count++;
         }
     }
 
-    bottom.item1 = power_text();
+    bottom.item1 = power_text(can_transmit);
 
     status_bar_draw(&status);
     channel_panel_draw(&panel);

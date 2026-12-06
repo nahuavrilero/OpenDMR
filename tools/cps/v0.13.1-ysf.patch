@@ -1,0 +1,381 @@
+diff --git i/css/app.css w/css/app.css
+index f8b568b..b19628b 100644
+--- i/css/app.css
++++ w/css/app.css
+@@ -273,7 +273,7 @@ table.grid td.name { font-weight: 550; max-width: 220px; overflow: hidden; text-
+ .pill.DMR { color: var(--dmr); background: var(--dmr-bg); }
+ .pill.P25 { color: var(--dmr); background: var(--dmr-bg); outline: 1px solid var(--dmr); outline-offset: -1px; }
+ .pill.NXDN { color: var(--dmr); background: var(--dmr-bg); outline: 1px dashed var(--dmr); outline-offset: -1px; }
+-.pill.M17 { color: var(--dmr); background: var(--dmr-bg); outline: 1px dotted var(--dmr); outline-offset: -1px; }
++.pill.M17, .pill.YSF { color: var(--dmr); background: var(--dmr-bg); outline: 1px dotted var(--dmr); outline-offset: -1px; }
+ .pill.AM { color: var(--am); background: var(--am-bg); }
+ .pill.USB, .pill.LSB { color: var(--ssb); background: var(--ssb-bg); }
+ .tag { display: inline-block; padding: 0 6px; margin-right: 4px; border-radius: 4px; font-size: 11px;
+diff --git i/js/app.js w/js/app.js
+index fd14649..5384114 100644
+--- i/js/app.js
++++ w/js/app.js
+@@ -2,7 +2,7 @@
+
+ import {t, applyTexts, toggleLanguage} from './i18n.js';
+ import {icon, applyIcons} from './icons.js';
+-import {Codeplug, MODES, P25_NAC_ANY, NXDN_RAN_MAX, M17_CAN_MAX, CALL_TYPES, POWER_LEVELS, STEPS_HZ, toneChoices, frequencyValid, LOCKOUTS_MAX,
++import {Codeplug, MODES, DIGITAL_MODES, P25_NAC_ANY, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, CALL_TYPES, POWER_LEVELS, STEPS_HZ, toneChoices, frequencyValid, LOCKOUTS_MAX,
+     TA_TX, APRS_CONFIGS_MAX, newAprsConfig, CustomDataDamaged, aprsSymbolChoices, aprsSymbolOf} from './codeplug/codeplug.js';
+ import * as L from './codeplug/layout.js';
+ import {RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY, radioBaud} from './radio/link.js';
+@@ -297,7 +297,8 @@ function channelEditor(ch, opts) {
+         const nxdn = ch.mode === 'NXDN';
+         const m17 = ch.mode === 'M17';
+         const dmr = ch.mode === 'DMR';
+-        const analog = !dmr && !p25 && !nxdn && !m17;
++        const ysf = ch.mode === 'YSF';
++        const analog = !DIGITAL_MODES.includes(ch.mode);
+         const set = (k, redraw = false) => (v) => {
+             ch[k] = v;
+             opts.changed?.();
+@@ -319,7 +320,10 @@ function channelEditor(ch, opts) {
+                     return (Number.isInteger(v) && v >= 0 && v <= 3825) ? Math.round(v / 15) * 15 : null;
+                 })),
+             )),
+-            analog ? el('div', {class: 'section'}, el('h4', {}, t('secAnalog')), el('div', {class: 'fields'},
++            ysf ? el('div', {class: 'section'}, el('h4', {}, 'YSF'), el('div', {class: 'fields'},
++                field(t('ysfDgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)), {help: 'helpYsfDgid'}),
++                field(t('callsign'), el('span', {class: 'dim'}, codeplug.general.callsign || '—'), {help: 'helpYsfCallsign'}),
++            )) : analog ? el('div', {class: 'section'}, el('h4', {}, t('secAnalog')), el('div', {class: 'fields'},
+                 field(t('rxTone'), select(tones, ch.rxTone, set('rxTone'))),
+                 field(t('txTone'), select(tones, ch.txTone, set('txTone'))),
+                 ch.mode === 'FM' ? field(t('bandwidth'), select([[0, t('narrow')], [1, t('wideBw')]], ch.wide ? 1 : 0,
+@@ -480,6 +484,9 @@ function viewChannels(main) {
+         if (ch.mode === 'M17') {
+             return 'CAN' + ch.can;
+         }
++        if (ch.mode === 'YSF') {
++            return 'DG-ID ' + ch.dgid;
++        }
+         return [ch.rxTone, ch.txTone].some((x) => x) ? `${ch.rxTone || '—'} / ${ch.txTone || '—'}` : '';
+     }
+
+@@ -534,11 +541,9 @@ function viewChannels(main) {
+     });
+
+     function refreshRow() {
+-        if (selectedChannel?.row) {
+-            const fresh = row(selectedChannel);
+-            fresh.classList.add('selected');
+-            selectedChannel.row.replaceWith(fresh);
+-            selectedChannel.row = fresh;
++        const current = selectedChannel?.row;
++        if (current) {
++            current.replaceWith(row(selectedChannel));
+         }
+     }
+
+diff --git i/js/codeplug/codeplug.js w/js/codeplug/codeplug.js
+index dbd9776..b15355e 100644
+--- i/js/codeplug/codeplug.js
++++ w/js/codeplug/codeplug.js
+@@ -12,16 +12,17 @@ import * as SAT from './satellites.js';
+ import * as TH from './themes.js';
+ import * as BOOT from './boot_image.js';
+
+-export const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'AM', 'USB', 'LSB'];
+-export const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17'];
+-const OPENDMR_MODE_TAG = 0xA0;       // codeplug.c: byte 37, 0xA1 AM, 0xA2 USB, 0xA3 LSB; 0xA4 P25, 0xA5 NXDN, 0xA6 M17 (byte 24 digital)
+-const OPENDMR_MODE_P25 = 0xA4;
+-const OPENDMR_MODE_NXDN = 0xA5;
+-const OPENDMR_MODE_M17 = 0xA6;
++export const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'AM', 'USB', 'LSB'];
++export const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF'];
++// codeplug.c stores 0xA0 | index in byte 37. Untagged channels are FM or DMR according to byte 24.
++const OPENDMR_MODE_TAG = 0xA0;
++const TAGGED_MODES = ['FM', 'AM', 'USB', 'LSB', 'P25', 'NXDN', 'M17', 'YSF'];
+ // NXDN's RAN (codeplug.h codeplug_nxdn_ran()): 0 - 63 in byte 44 (DMR's colour code); out of range: 1. 0 receives any
+ export const NXDN_RAN_DEFAULT = 1;
+ export const NXDN_RAN_MAX = 63;
+ export const M17_CAN_MAX = 15; // M17's channel access number, byte 44 (codeplug.h codeplug_m17_can())
++export const YSF_DGID_MAX = 99;
++const YSF_DGID_TAG = 0xB0; // byte 42 marks byte 44 as a DG-ID (codeplug.h codeplug_ysf_dgid())
+ // The radio's NXDN ID (OpenDMR services/nxdn_id.c, a custom data block "DT" 6): version 1, 0, the ID little endian;
+ // 0 or no block: the DMR ID
+ // store(): a new custom data block needed, but the area's chain of blocks is broken at `at` (#124)
+@@ -47,7 +48,6 @@ const OLD_LANGUAGES = ['en', 'zh', 'es'];
+ // 0xA0 over them; not tagged (0x00 / 0xFF from the OpenGD77 CPS): 293
+ export const P25_NAC_DEFAULT = 0x293;
+ export const P25_NAC_ANY = 0xF7E;
+-const ANALOG_MODE_INDEX = {AM: 1, USB: 2, LSB: 3};
+ export const CALL_TYPES = ['group', 'private', 'all'];
+ // The firmware's levels: 1W / 4W / 10W the stock Low / Middle / High of the factory table, the others between
+ export const POWER_LEVELS = ['50mW', '500mW', '1W', '2W', '3W', '4W', '5W', '7W', '10W', '+W-'];
+@@ -403,14 +403,11 @@ export class Codeplug {
+     readChannel(number, at = L.channelAddress(number)) {
+         const img = this.img;
+         const raw = img.slice(at, at + L.CHANNEL_SIZE);
+-        let mode = 'FM';
+-        if (raw[24] !== 0) {
+-            mode = (raw[37] === OPENDMR_MODE_P25) ? 'P25' : (raw[37] === OPENDMR_MODE_NXDN) ? 'NXDN' :
+-                (raw[37] === OPENDMR_MODE_M17) ? 'M17' : 'DMR';
+-        } else {
+-            const index = raw[37] ^ OPENDMR_MODE_TAG;
+-            mode = ['FM', 'AM', 'USB', 'LSB'][index] ?? 'FM';
+-        }
++        const digital = raw[24] !== 0;
++        const taggedMode = TAGGED_MODES[raw[37] ^ OPENDMR_MODE_TAG];
++        const fallbackMode = digital ? 'DMR' : 'FM';
++        const mode = (taggedMode && DIGITAL_MODES.includes(taggedMode) === digital) ? taggedMode : fallbackMode;
++        const ysf = mode === 'YSF';
+         const optionalId = (raw[38] & FLAG1_OPTIONAL_DMR_ID) ? ((raw[39] << 16) | (raw[40] << 8) | raw[41]) : 0;
+         return {
+             number,
+@@ -422,9 +419,10 @@ export class Codeplug {
+             txTone: toneFromCodeplug(u16(raw, 34)),
+             power: raw[25],          // 0: the radio's setting, 1 - 10: POWER_LEVELS[power - 1]
+             tot: raw[27] * 15,       // s, 0: off
+-            colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17') ? 1 : (raw[44] & 0x0F),
+-            ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
+-            can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
++            colourCode: (digital && mode !== 'DMR') ? 1 : (raw[44] & 0x0F),
++            ran: (!ysf && raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
++            can: (!ysf && raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
++            dgid: (ysf && raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
+             nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
+             timeslot: (raw[49] & FLAG2_TS2) ? 2 : 1,
+             contact: u16(raw, 46),   // contact index, 0: none
+@@ -455,10 +453,14 @@ export class Codeplug {
+         writeName(raw, 0, 16, ch.name);
+         setU32(raw, 16, toBcd(Math.round(ch.rx / 10)));
+         setU32(raw, 20, toBcd(Math.round(ch.tx / 10)));
++        const ysf = ch.mode === 'YSF';
++        if (!ysf && raw[24] !== 0 && TAGGED_MODES[raw[37] ^ OPENDMR_MODE_TAG] === 'YSF' &&
++            raw[42] === YSF_DGID_TAG) {
++            raw[42] = 0;
++        }
+         raw[24] = DIGITAL_MODES.includes(ch.mode) ? 1 : 0;
+-        raw[37] = (ch.mode === 'P25') ? OPENDMR_MODE_P25 : (ch.mode === 'NXDN') ? OPENDMR_MODE_NXDN :
+-            (ch.mode === 'M17') ? OPENDMR_MODE_M17 :
+-            (ANALOG_MODE_INDEX[ch.mode] ? (OPENDMR_MODE_TAG | ANALOG_MODE_INDEX[ch.mode]) : 0);
++        const modeIndex = TAGGED_MODES.indexOf(ch.mode);
++        raw[37] = (modeIndex > 0) ? (OPENDMR_MODE_TAG | modeIndex) : 0;
+         setU16(raw, 32, toneToCodeplug(ch.rxTone));
+         setU16(raw, 34, toneToCodeplug(ch.txTone));
+         raw[25] = ch.power;
+@@ -470,6 +472,9 @@ export class Codeplug {
+             raw[44] = Math.min(Math.max(ch.ran, 0), NXDN_RAN_MAX);
+         } else if (ch.mode === 'M17') {
+             raw[44] = Math.min(Math.max(ch.can ?? 0, 0), M17_CAN_MAX);
++        } else if (ysf) {
++            raw[42] = YSF_DGID_TAG;
++            raw[44] = Number.isInteger(ch.dgid) && ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX ? ch.dgid : 0;
+         } else {
+             raw[44] = ch.colourCode & 0x0F;
+         }
+@@ -478,7 +483,7 @@ export class Codeplug {
+         raw[43] = ch.rxGroup;
+         raw[45] = ch.aprs;
+         raw[51] = (raw[51] & ~(FLAG4_25K | FLAG4_RX_ONLY | FLAG4_ZONE_SKIP | FLAG4_ALL_SKIP | FLAG4_VOX)) |
+-            (ch.wide ? FLAG4_25K : 0) | (ch.rxOnly ? FLAG4_RX_ONLY : 0) | (ch.zoneSkip ? FLAG4_ZONE_SKIP : 0) |
++            (!ysf && ch.wide ? FLAG4_25K : 0) | (ch.rxOnly ? FLAG4_RX_ONLY : 0) | (ch.zoneSkip ? FLAG4_ZONE_SKIP : 0) |
+             (ch.allSkip ? FLAG4_ALL_SKIP : 0) | (ch.vox ? FLAG4_VOX : 0);
+         raw[55] = ch.squelch;
+         raw[38] = (raw[38] & ~(FLAG1_NO_BEEP | FLAG1_NO_ECO | FLAG1_FORCE_DMO | FLAG1_OPTIONAL_DMR_ID |
+@@ -521,7 +526,8 @@ export class Codeplug {
+     static newChannel(number) {
+         return {
+             number, name: 'CH' + number, mode: 'FM', rx: 145500000, tx: 145500000, rxTone: '', txTone: '',
+-            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
++            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0,
++            timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
+             rxOnly: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
+             forceDmo: false, dmrId: 0, step: 12500, taTx1: 0, taTx2: 0, latitude: null, longitude: null,
+             useLocation: false, raw: null,
+diff --git i/js/codeplug/csv.js w/js/codeplug/csv.js
+index 318081f..dd60051 100644
+--- i/js/codeplug/csv.js
++++ w/js/codeplug/csv.js
+@@ -1,7 +1,7 @@
+ // The codeplug as CSV files, in the OpenGD77 CPS's format (its File > CSV export: Channels.csv, Zones.csv,
+ // Contacts.csv, TG_Lists.csv, APRS.csv; the same headers and values), so its files import here as they are, and a list
+ // from another CPS can be edited into them by hand or in a spreadsheet. What OpenDMR has more is in columns added at
+-// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN) and in more Channel Type values (AM, USB, LSB, P25, NXDN, M17).
++// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN, DG-ID) and in more Channel Type values (AM, USB, LSB, P25, NXDN, M17, YSF).
+ // docs/csv.md describes the files.
+ //
+ // Import: the files given (any of them) are told apart by their header; columns are found by name (any case and
+@@ -12,7 +12,7 @@
+ //     zones and APRS configurations with a name the codeplug has replace that one, the others are added
+ // With an error nothing is changed.
+
+-import {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, TA_TX, CALL_TYPES,
++import {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES,
+     APRS_CONFIGS_MAX, newAprsConfig,
+     toneFromCodeplug, toneToCodeplug, frequencyValid} from './codeplug.js';
+ import * as L from './layout.js';
+@@ -133,7 +133,7 @@ const CHANNEL_HEADER = ['Channel Number', 'Channel Name', 'Channel Type', 'Rx Fr
+     'Bandwidth (kHz)', 'Colour Code', 'Timeslot', 'Contact', 'TG List', 'DMR ID', 'TS1_TA_Tx', 'TS2_TA_Tx ID',
+     'RX Tone', 'TX Tone', 'Squelch', 'Power', 'Rx Only', 'Zone Skip', 'All Skip', 'TOT', 'VOX', 'No Beep', 'No Eco',
+     'APRS', 'Latitude', 'Longitude', 'Use Location',
+-    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN']; // OpenDMR's
++    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID']; // OpenDMR's
+
+ function squelchText(sql) {
+     if (sql === 0) {
+@@ -148,6 +148,7 @@ function squelchText(sql) {
+ function channelRow(ch, cp) {
+     const analog = ANALOG.includes(ch.mode);
+     const dmr = ch.mode === 'DMR';
++    const ysf = ch.mode === 'YSF';
+     const contact = cp.contacts.find((c) => c.index === ch.contact)?.name;
+     const group = cp.rxGroups.find((g) => g.number === ch.rxGroup)?.name;
+     const aprs = cp.aprsConfigs.find((c) => c.index === ch.aprs)?.name;
+@@ -156,7 +157,7 @@ function channelRow(ch, cp) {
+         (ch.rx / 1e6).toFixed(5), (ch.tx / 1e6).toFixed(5),
+         analog ? (ch.wide ? '25' : '12.5') : '',
+         dmr ? ch.colourCode : '', dmr ? ch.timeslot : '',
+-        analog ? '' : (contact ?? 'None'), analog ? '' : (group ?? 'None'),
++        (analog || ysf) ? '' : (contact ?? 'None'), (analog || ysf) ? '' : (group ?? 'None'),
+         dmr ? (ch.dmrId || 'None') : '',
+         dmr ? TA_TX[ch.taTx1] : '', dmr ? TA_TX[ch.taTx2] : '',
+         analog ? (ch.rxTone || 'None') : '', analog ? (ch.txTone || 'None') : '',
+@@ -169,6 +170,7 @@ function channelRow(ch, cp) {
+         String(ch.step / 1000), dmr ? yesNo(ch.forceDmo) : '',
+         ch.mode === 'NXDN' ? ch.ran : '',
+         ch.mode === 'M17' ? ch.can : '',
++        ysf ? ch.dgid : '',
+     ];
+ }
+
+@@ -569,7 +571,7 @@ export function importCsv(cp, files, {replace = false, newChannel}) {
+             const type = r.cell('Channel Type', 'Mode').toUpperCase();
+             ch.mode = ({ANALOGUE: 'FM', ANALOG: 'FM', DIGITAL: 'DMR', '': 'FM'})[type] ?? MODES.find((m) => m === type);
+             if (!ch.mode) {
+-                fail(`Channel Type "${r.cell('Channel Type')}" is not Analogue, Digital, AM, USB, LSB, P25, NXDN or M17`);
++                fail(`Channel Type "${r.cell('Channel Type')}" is not Analogue, Digital, AM, USB, LSB, P25, NXDN, M17 or YSF`);
+             }
+             const rx = r.cell('Rx Frequency');
+             if (rx === '') {
+@@ -645,6 +647,8 @@ export function importCsv(cp, files, {replace = false, newChannel}) {
+             ch.ran = ran === '' ? NXDN_RAN_DEFAULT : number(ran, 0, NXDN_RAN_MAX);
+             const can = r.cell('CAN');
+             ch.can = can === '' ? 0 : number(can, 0, M17_CAN_MAX);
++            const dgid = r.cell('DG-ID');
++            ch.dgid = (ch.mode === 'YSF' && dgid !== '') ? number(dgid, 0, YSF_DGID_MAX) : 0;
+             imported.push(ch);
+         });
+         report.counts.channels = imported.length;
+diff --git i/js/i18n.js w/js/i18n.js
+index 63fc6b0..c8cb972 100644
+--- i/js/i18n.js
++++ w/js/i18n.js
+@@ -432,6 +432,15 @@ const TEXTS = {
+         'M17 发射的目的地址固定为广播 ALL；源呼号是“常规”里的呼号。',
+         'M17 transmits to ALL (the broadcast); the source is the callsign under General.',
+         'M17 transmite a ALL (difusión); el origen es el indicativo de General.'],
++    ysfDgid: ['发射 DG-ID', 'TX DG-ID', 'DG-ID de TX'],
++    helpYsfDgid: [
++        'YSF 发射使用此 DG-ID（0–99，默认值 0）。接收接受所有 DG-ID。',
++        'YSF transmits with this DG-ID (0–99, default 0) and receives all DG-IDs.',
++        'YSF transmite con este DG-ID (0–99, 0 por defecto) y recibe todos los DG-ID.'],
++    helpYsfCallsign: [
++        'YSF 使用“常规 → 身份”中的呼号发射，目的地为 ALL。',
++        'YSF transmits to ALL using the callsign under General → Identity.',
++        'YSF transmite a ALL con el indicativo de General → Identidad.'],
+     ran: ['RAN', 'RAN', 'RAN'],
+     ranAny: ['全部', 'any', 'cualquiera'],
+     helpRan: [
+diff --git i/tools/web/tests/test-ysf.mjs w/tools/web/tests/test-ysf.mjs
+new file mode 100644
+index 0000000..20588e3
+--- /dev/null
++++ w/tools/web/tests/test-ysf.mjs
+@@ -0,0 +1,91 @@
++import assert from 'node:assert/strict';
++import {Codeplug, MODES, DIGITAL_MODES} from '../../../js/codeplug/codeplug.js';
++import {CHANNEL_SIZE, VFO_A, channelAddress} from '../../../js/codeplug/layout.js';
++import {exportCsv, importCsv, parseCsv} from '../../../js/codeplug/csv.js';
++
++const storedTags = {FM: 0, DMR: 0, AM: 0xA1, USB: 0xA2, LSB: 0xA3, P25: 0xA4, NXDN: 0xA5, M17: 0xA6, YSF: 0xA7};
++const cp = new Codeplug();
++cp.channels = MODES.map((mode, i) => Object.assign(Codeplug.newChannel(i + 1), {
++    mode, dgid: 42, nac: 0xABC, ran: 35, can: 8, colourCode: 2,
++}));
++cp.vfos[0].mode = 'YSF';
++cp.vfos[0].dgid = 0;
++cp.vfos[1].mode = 'YSF';
++cp.vfos[1].dgid = 99;
++cp.store();
++
++for (const channel of cp.channels) {
++    const at = channelAddress(channel.number);
++    assert.equal(cp.img[at + 24], Number(DIGITAL_MODES.includes(channel.mode)));
++    assert.equal(cp.img[at + 37], storedTags[channel.mode]);
++}
++for (const [at, dgid] of [[channelAddress(cp.channels.find((ch) => ch.mode === 'YSF').number), 42],
++                         [VFO_A, 0], [VFO_A + CHANNEL_SIZE, 99]]) {
++    assert.deepEqual([cp.img[at + 24], cp.img[at + 37], cp.img[at + 42], cp.img[at + 44]],
++        [1, 0xA7, 0xB0, dgid]);
++    assert.equal(cp.img[at + 51] & 0x02, 0);
++}
++const restored = new Codeplug(cp.img.slice());
++const channelInMode = (mode) => restored.channels.find((ch) => ch.mode === mode);
++assert.deepEqual(restored.channels.map((ch) => ch.mode), MODES);
++assert.deepEqual(restored.vfos.map((vfo) => [vfo.mode, vfo.dgid]), [['YSF', 0], ['YSF', 99]]);
++assert.equal(channelInMode('DMR').colourCode, 2);
++assert.equal(channelInMode('P25').nac, 0xABC);
++assert.equal(channelInMode('NXDN').ran, 35);
++assert.equal(channelInMode('M17').can, 8);
++assert.equal(channelInMode('YSF').dgid, 42);
++assert.equal(channelInMode('YSF').colourCode, 1);
++
++// Early YSF memories can have an untagged colour code. Out-of-range bytes also default to zero.
++const number = channelInMode('YSF').number;
++const at = channelAddress(number);
++for (const [tag, value] of [[0, 5], [0xA2, 42], [0xB0, 100], [0xFF, 99]]) {
++    restored.img[at + 42] = tag;
++    restored.img[at + 44] = value;
++    const channel = restored.readChannel(number);
++    assert.equal(channel.mode, 'YSF');
++    assert.equal(channel.dgid, 0);
++}
++restored.img[at + 24] = 0;
++assert.equal(restored.readChannel(number).mode, 'FM');
++restored.img[at + 24] = 1;
++restored.img[at + 37] = 0xA3;
++assert.equal(restored.readChannel(number).mode, 'DMR');
++
++const ysf = channelInMode('YSF');
++ysf.raw[50] = 0xD4;
++for (const dgid of [-1, 100, 7.5, undefined]) {
++    ysf.dgid = dgid;
++    restored.writeChannel(ysf);
++    assert.equal(restored.readChannel(number).dgid, 0);
++    assert.equal(restored.img[at + 50], 0xD4);
++}
++ysf.mode = 'DMR';
++ysf.colourCode = 9;
++restored.writeChannel(ysf);
++assert.equal(restored.img[at + 42], 0);
++assert.equal(restored.readChannel(number).colourCode, 9);
++
++const files = exportCsv(cp);
++const rows = parseCsv(files.find((file) => file.name === 'Channels.csv').text);
++assert.equal(rows[0].at(-1), 'DG-ID');
++assert.equal(rows.find((row) => row[2] === 'YSF').at(-1), '42');
++assert.equal(rows.find((row) => row[2] === 'Digital').at(-1), '');
++const imported = new Codeplug();
++const options = {replace: true, newChannel: Codeplug.newChannel};
++assert.deepEqual(importCsv(imported, files, options).errors, []);
++assert.equal(imported.channels.find((ch) => ch.mode === 'YSF').dgid, 42);
++imported.store();
++assert.equal(new Codeplug(imported.img).channels.find((ch) => ch.mode === 'YSF').dgid, 42);
++
++const upload = (header, record) => [{name: 'Channels.csv', text: header + '\n' + record + '\n'}];
++const base = 'Channel Number,Channel Name,Channel Type,Rx Frequency';
++for (const invalid of ['-1', '100', '3.5']) {
++    const previous = imported.channels;
++    const bad = importCsv(imported, upload(base + ',DG-ID', '1,YSF UHF,YSF,433.450,' + invalid), options);
++    assert.match(bad.errors[0], /from 0 to 99/);
++    assert.equal(imported.channels, previous);
++}
++assert.deepEqual(importCsv(imported, upload(base, '1,YSF UHF,YSF,433.450'), options).errors, []);
++assert.equal(imported.channels[0].dgid, 0);
++console.log('YSF channel and VFO bytes, legacy defaults, other modes and CSV round trips passed');

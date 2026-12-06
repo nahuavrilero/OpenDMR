@@ -1,0 +1,217 @@
+diff --git a/js/app.js b/js/app.js
+index e3efd08..47d1c4e 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -28,4 +28,5 @@ const FEATURE_ANALOG_PANEL = 0x8000; // OpenDMR cable_link.c
+ const FEATURE_BOOT_DURATION = 0x4000;
+ const FEATURE_YSF_ALIASES = 0x2000;
++const FEATURE_CALLSIGN_INDEX = 0x1000;
+
+ let codeplug = new Codeplug();
+@@ -1355,10 +1356,10 @@ function dmrIdPrefixes() {
+
+ // Our database of the list (firmware 0.4.0 and later): built once for the list and the prefixes
+-function oddbPlan() {
++function oddbPlan(indexed = !radio || Boolean(radio.features & FEATURE_CALLSIGN_INDEX)) {
+     if (!dmrDb) {
+         return null;
+     }
+     const prefixes = dmrIdPrefixes();
+-    const key = prefixes.join(' ');
++    const key = [indexed, ...prefixes].join(' ');
+     if (oddbCache?.key !== key || oddbCache.list !== dmrDb) {
+         const entries = prefixes.length
+@@ -1367,5 +1368,5 @@ function oddbPlan() {
+         oddbCache = {key, list: dmrDb, rows, db: null, error: null};
+         try {
+-            oddbCache.db = rows.length ? ODDB.build(rows) : null;
++            oddbCache.db = rows.length ? ODDB.build(rows, {indexed}) : null;
+         } catch (e) {
+             oddbCache.error = e.message;
+@@ -1446,5 +1447,6 @@ async function writeDmrIds() {
+         const ours = (await link.sectorCrc(ODDB.HEADER_AT)) !== null;
+         if (ours) {
+-            const plan = oddbPlan();
++            // Only write an indexed image when the connected firmware advertises support.
++            const plan = oddbPlan(Boolean(radio?.features & FEATURE_CALLSIGN_INDEX));
+             if (!plan?.db) {
+                 throw new Error(plan?.error ?? t('idNone'));
+@@ -1529,4 +1531,5 @@ function viewDmrIds(main) {
+                     el('dt', {}, t('idSelected')), el('dd', {}, db ? db.records : '–'),
+                     el('dt', {}, t('idCountries')), el('dd', {}, db ? db.countries : '–'),
++                    el('dt', {}, t('idCallsigns')), el('dd', {}, db ? db.callsigns : '–'),
+                     el('dt', {}, t('idSize')), el('dd', {}, db ? mb(db.body.length + db.header.length) : '–'),
+                     el('dt', {}, t('idTime')), el('dd', {}, db ? t('idMinutesNew').replace('{m}', oddbMinutes(db)) : '–'))
+diff --git a/js/codeplug/oddb.js b/js/codeplug/oddb.js
+index 944e11d..b90fe19 100644
+--- a/js/codeplug/oddb.js
++++ b/js/codeplug/oddb.js
+@@ -7,5 +7,6 @@
+ //   header: "ODID", version, 3 reserved, records, blocks, countries, base, size (from base to the header), then the
+ //           offsets from the base of: the block index, the blocks, the prefix map, the country names, the country
+-//           directory, the names, the places of other countries; then the field classes (5 x 4 widths), the CRC-32
++//           directory, the names, the places of other countries; then the field classes (5 x 4 widths)
++//   offset 28: optional CIX1 callsign index (0 for an ID-only image), the CRC-32
+ //           of the body
+ //   block index: the first ID of each block (u32)
+@@ -29,5 +30,7 @@ export const WINDOW_SIZE = 0x900000;           // OpenDMR src/drivers/flash.h FL
+ export const SECTOR = 0x1000;
+ export const HEADER_AT = WINDOW_SIZE - SECTOR; // dmr_ids.c NEW_HEADER
+-export const MAX_SIZE = 0x400000;              // below: the OpenGD77 database
++export const MAX_SIZE = 0x400000;              // the original ID-only allocation
++const MAX_INDEXED_SIZE = HEADER_AT - 0x400000; // above the legacy OpenGD77 area used by this CPS
++const MAX_CANDIDATES = 16;
+ const BLOCK = 0x1000;
+ const CHUNK = 16;
+@@ -260,9 +263,69 @@ function stringList(entries) {
+ }
+
++// CIX1, the same as tools/ids/id_db.py: bucket offsets and sorted u8 fingerprint/u24 ID pairs.
++function callsignIndex(rows) {
++    const preferred = new Map();
++    for (const [id, raw, name, city, state, country] of rows) {
++        const call = raw.replace(/^ +| +$/g, '').toUpperCase();
++        if (call.length > 10 || !/^[A-Z0-9]+(?:\/[A-Z0-9]+)*$/.test(call) ||
++            !/[0-9]/.test(call) || !/[A-Z]/.test(call)) {
++            continue;
++        }
++        const score = [name, city, state, country].filter(Boolean).length;
++        const last = preferred.get(call);
++        if (!last || score > last.score || (score === last.score && id < last.id)) {
++            preferred.set(call, {id, score});
++        }
++    }
++    if (!preferred.size) {
++        return {bytes: new Uint8Array(), count: 0};
++    }
++
++    let buckets = 16;
++    while (buckets < 4096 && preferred.size > 80 * buckets) {
++        buckets *= 2;
++    }
++    const pairs = [];
++    for (const [call, {id}] of preferred) {
++        let hash = 2166136261;
++        for (const ch of call) {
++            hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
++        }
++        // 44 bits at most, all represented exactly as JS Numbers.
++        pairs.push(((hash & (buckets - 1)) * 0x100000000) + ((hash >>> 24) * 0x1000000) + id);
++    }
++    pairs.sort((a, b) => a - b);
++
++    const bytes = new Uint8Array(12 + 4 * (buckets + 1 + pairs.length));
++    bytes.set([0x43, 0x49, 0x58, 0x31]); // CIX1
++    const words = new DataView(bytes.buffer);
++    words.setUint32(4, pairs.length, true);
++    words.setUint32(8, buckets, true);
++    let at = 0;
++    let run = 0;
++    let lastKey = -1;
++    for (let bucket = 0; bucket < buckets; bucket++) {
++        words.setUint32(12 + 4 * bucket, at, true);
++        while (at < pairs.length && Math.floor(pairs[at] / 0x100000000) === bucket) {
++            const pair = pairs[at];
++            const key = Math.floor(pair / 0x1000000);
++            run = key === lastKey ? run + 1 : 1;
++            if (run > MAX_CANDIDATES) {
++                throw new Error('too many callsign hash collisions');
++            }
++            lastKey = key;
++            words.setUint32(12 + 4 * (buckets + 1 + at), pair >>> 0, true);
++            at++;
++        }
++    }
++    words.setUint32(12 + 4 * buckets, at, true);
++    return {bytes, count: pairs.length};
++}
++
+ /* ---- the database ---- */
+
+ // The database of the records: {base, body, header, records, countries, blocks}; throws when it doesn't fit (fewer
+ // countries then)
+-export function build(rows) {
++export function build(rows, {indexed = true} = {}) {
+     // countries: by number of records; a prefix's country: the one most of its IDs have
+     const byCountry = new Map();
+@@ -463,8 +526,11 @@ export function build(rows) {
+     })));
+
++    const callIndex = indexed ? callsignIndex(rows) : {count: 0};
++    const offCallsigns = callIndex.count ? add(callIndex.bytes) : 0;
++    const limit = offCallsigns ? MAX_INDEXED_SIZE : MAX_SIZE;
+     const size = (BLOCK * blocks.length) + tables.length;
+     const padded = Math.ceil(size / SECTOR) * SECTOR;
+-    if (padded > MAX_SIZE) {
+-        throw new Error(`${(padded / 1e6).toFixed(2)} MB: more than the ${MAX_SIZE >> 20} MB the database may take`);
++    if (padded > limit) {
++        throw new Error(`${(padded / 1e6).toFixed(2)} MB: exceeds the ${(limit / 1e6).toFixed(2)} MB database area`);
+     }
+     const body = new Uint8Array(padded).fill(0xFF);
+@@ -476,9 +542,10 @@ export function build(rows) {
+     const h = new DataView(header.buffer);
+     header.set([0x4F, 0x44, 0x49, 0x44, 1, 0, 0, 0]); // "ODID", version 1
+-    [rows.length, blocks.length, countries.length, base, padded, 0, offIndex, offPrefix, offCountries, offDirectory,
++    [rows.length, blocks.length, countries.length, base, padded, offCallsigns, offIndex, offPrefix, offCountries, offDirectory,
+         offNames, offOther].forEach((v, k) => h.setUint32(8 + (4 * k), v >>> 0, true));
+     header.set(FIELDS.flatMap((k) => classes[k]), 56);
+     h.setUint32(76, crc32(body), true);
+-    return {base, body, header, records: rows.length, countries: countries.length, blocks: blocks.length};
++    return {base, body, header, records: rows.length, countries: countries.length, blocks: blocks.length,
++        callsigns: callIndex.count};
+ }
+
+diff --git a/js/i18n.js b/js/i18n.js
+index c94a5e7..2e27ed7 100644
+--- a/js/i18n.js
++++ b/js/i18n.js
+@@ -188,4 +188,5 @@ const TEXTS = {
+         'OpenDMR 0.4.0 y posterior: se escribe nuestro propio formato (ciudad, estado, país; caben todos los IDs); 0.3.1 – 0.3.x: formato OpenGD77. Se detecta automáticamente al conectar la radio. Los archivos de codeplug no contienen la base de datos.'],
+     idCountries: ['国家', 'Countries', 'Países'],
++    idCallsigns: ['YSF 呼号索引', 'YSF callsigns indexed', 'Distintivas YSF indexadas'],
+     idMinutesNew: [
+         '第一次约 {m} 分钟；之后只写变了的部分',
+diff --git a/tools/web/tests/test-callsign-index.mjs b/tools/web/tests/test-callsign-index.mjs
+new file mode 100644
+index 0000000..8b03268
+--- /dev/null
++++ b/tools/web/tests/test-callsign-index.mjs
+@@ -0,0 +1,38 @@
++import assert from 'node:assert/strict';
++import {parseCsv} from '../../../js/codeplug/dmrids.js';
++import {build, crc32, HEADER_AT, MAX_SIZE, records, sectors} from '../../../js/codeplug/oddb.js';
++
++const rows = records(parseCsv([
++    'RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY',
++    '3100001,K1TST,Taylor,,Boston,Massachusetts,United States',
++    '7220001, lu1tst ,Ana,,,,Argentina',
++    '7220002,LU1TST,Alicia,,Cordoba,Cordoba,Argentina',
++    '7220003,LU1TST,Other,,Cordoba,Cordoba,Argentina',
++    '7220004,LU1TST/P,Portable,,Rosario,Santa Fe,Argentina',
++    '7220005,ALL,,,,,Argentina',
++].join('\n')));
++const indexed = build(rows);
++const legacy = build(rows, {indexed: false});
++assert.equal(indexed.records, rows.length);
++assert.equal(indexed.callsigns, 3);
++assert.equal(legacy.callsigns, 0);
++assert.ok(legacy.body.length <= MAX_SIZE);
++const header = new DataView(indexed.header.buffer);
++const indexAt = header.getUint32(28, true);
++assert.equal(header.getUint8(4), 1);
++assert.equal(new DataView(legacy.header.buffer).getUint32(28, true), 0);
++assert.deepEqual(indexed.body.subarray(0, indexAt), legacy.body.subarray(0, indexAt));
++assert.equal(header.getUint32(76, true), crc32(indexed.body));
++const written = sectors(indexed);
++assert.equal(written.at(-1).sector, HEADER_AT / 4096);
++assert.deepEqual(written.at(-1).data, indexed.header);
++
++const index = new DataView(indexed.body.buffer, indexAt);
++assert.equal(new TextDecoder().decode(indexed.body.subarray(indexAt, indexAt + 4)), 'CIX1');
++assert.equal(index.getUint32(4, true), 3);
++const buckets = index.getUint32(8, true);
++assert.equal(index.getUint32(12 + buckets * 4, true), 3);
++const ids = Array.from({length: 3}, (_, i) => index.getUint32(12 + (buckets + 1 + i) * 4, true) & 0xffffff);
++assert.deepEqual(ids.sort((a, b) => a - b), [3100001, 7220002, 7220004]);
++assert.equal(build(rows.filter((r) => r[5] === 'Argentina')).callsigns, 2);
++console.log('CPS indexed and ID-only ODID, duplicates, filtered input, CRC and sector order passed');

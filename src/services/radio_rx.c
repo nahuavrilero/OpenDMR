@@ -114,7 +114,10 @@ static void RAM_CODE analog_rx_end(void)
 
     rx_history[rx_history_head].number = rs.channel_number;
     rx_history[rx_history_head].frequency = rs.channel.rx_freq;
-    rx_history[rx_history_head].entry = (radio_rx_entry_t){now, now - rx_started_ms, rx_peak_dbm};
+    rx_history[rx_history_head].entry = (radio_rx_entry_t){
+        .duration_ms = now - rx_started_ms,
+        .peak_dbm = rx_peak_dbm,
+    };
     rx_history_head = (rx_history_head + 1) % RX_HISTORY_SIZE;
     if (rx_history_count < RX_HISTORY_SIZE) {
         rx_history_count++;
@@ -383,9 +386,32 @@ static bool only_retuned(const codeplug_channel_t *next)
     return memcmp(&moved, next, sizeof(moved)) == 0;
 }
 
+// Changing the selected YSF transmit group leaves the receiver on its current call.
+static bool update_ysf_destination(const codeplug_channel_t *next)
+{
+    if (!rs.ysf_running || next->mode != CODEPLUG_MODE_YSF ||
+        (next->unused2 == rs.channel.unused2 && next->tx_colour == rs.channel.tx_colour)) {
+        return false;
+    }
+    codeplug_channel_t current;
+    memcpy(&current, &rs.channel, sizeof(current));
+    current.unused2 = next->unused2;
+    current.tx_colour = next->tx_colour;
+    if (memcmp(&current, next, sizeof(current)) != 0) {
+        return false;
+    }
+    rs.channel.unused2 = next->unused2;
+    rs.channel.tx_colour = next->tx_colour;
+    ysf_radio_set_dgid(codeplug_ysf_dgid(next));
+    return true;
+}
+
 // The radio set up on a channel: the one asked for, or the beacon's frequency for a frame (radio_aprs.c)
 void tune_channel(const codeplug_channel_t *next, bool valid)
 {
+    if (valid && update_ysf_destination(next)) {
+        return;
+    }
     const factory_cal_t *cal = factory_cal_get();
     bool was_analog = is_analog();
 
@@ -509,7 +535,8 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         }
         // YSF: the same, C4FM as P25's (ysf_radio.c)
         if (rs.channel.mode == CODEPLUG_MODE_YSF) {
-            ysf_radio_start();
+            ysf_radio_set_dgid(codeplug_ysf_dgid(&rs.channel));
+            ysf_radio_start(rs.channel.rx_freq);
             rs.ysf_running = true;
         }
         // DMR: received in software the same way (dmr_soft.c); the engine stands aside but transmits
