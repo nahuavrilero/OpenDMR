@@ -552,8 +552,6 @@ E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
 
 ### Satellite
 
-<img src="manual/en/satellite.png" alt="Satellite">
-
 Needs **the time and your location** (Radio info, or the GPS) and **the satellite keps written by the CPS**. Then:
 the coming passes of all the satellites; open one for the pass (polar track, azimuth / elevation) and the Doppler
 corrected frequencies (the menu key switches voice / APRS / other). The pass screen tunes the radio with the Doppler
@@ -570,6 +568,14 @@ with CPS".
 - In the upcoming-pass list, **#** toggles the filter. The heading shows the active threshold, and only passes
   whose displayed maximum is higher than that threshold are listed. Set it in **Options → General options →
   Sat filter elevation**. The radio saves the threshold, from 0° to 89° with 40° as the default.
+
+| Pass list, filter off | Pass list, filter set to >30° |
+| --- | --- |
+| <img src="manual/en/satellite-pass-list.png" alt="Upcoming satellite passes with the elevation filter off"> | <img src="manual/en/satellite-pass-list-filtered.png" alt="Upcoming satellite passes above 30 degrees"> |
+
+| Polar plot | Map-free signal view |
+| --- | --- |
+| <img src="manual/en/satellite-pass-polar.png" alt="PO-101 pass screen with the polar plot"> | <img src="manual/en/satellite-pass-signal.png" alt="PO-101 pass screen with a full-width S meter and a dBm reading"> |
 
 ### GPS
 
