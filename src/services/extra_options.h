@@ -46,6 +46,8 @@
 #define EXTRA_OPTION_NO_P25_ID_LOOKUP    (1UL << 7) // P25 callers shown by their ID only, not looked up in the DMR IDs
                                                     // and contacts (#126; off: looked up, amateur P25 uses DMR IDs)
 
+#define EXTRA_OPTIONS_SAT_ELEVATION_MAX 89 // 90 degrees is the highest possible pass
+
 // APRS "Send via" (aprs_via in the block)
 #define APRS_VIA_AFSK 0u
 #define APRS_VIA_DMR  1u
@@ -70,6 +72,8 @@ void extra_options_load(void); // after flash_init()
 void extra_options_get_block(extra_options_block_t *copy);
 void extra_options_set_block(const extra_options_block_t *copy); // saved at once when it differs
 bool extra_option(uint32_t bit);
+uint8_t extra_options_sat_elevation(void);
+void extra_options_set_sat_elevation(uint8_t degrees);
 void extra_option_set(uint32_t bit, bool on); // saved at once
 uint8_t extra_options_theme(void);          // the theme chosen (display.c); 0xFF: none yet
 void extra_options_set_theme(uint8_t theme); // saved at once
