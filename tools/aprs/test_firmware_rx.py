@@ -14,14 +14,15 @@ SERVICES = HERE.parents[1] / 'src/services'
 SRC = SERVICES.parent
 RATE = 8000
 FLAG = [0, 1, 1, 1, 1, 1, 1, 0]
+MIC_E_HEADER = b'`abc123R/'
 
 
 def address(call, ssid=0, last=False):
     return bytes(ord(char) << 1 for char in call.ljust(6)) + bytes([0x60 | ssid << 1 | last])
 
 
-def frame_bits(payload, corrupted=False, control=3):
-    frame = address('APRS') + address('K4DEMO', 12)
+def frame_bits(payload, corrupted=False, control=3, destination='APRS'):
+    frame = address(destination) + address('K4DEMO', 12)
     frame += address('WIDE1', 1) * 7 + address('WIDE2', 2, True)
     frame += bytes([control, 240]) + payload
     crc = 0xffff
@@ -96,7 +97,30 @@ def test_format(decoder):
     compressed = b'/' + base91(380926 * 50) + base91(190463 * 105) + b'>  !'
     assert format_line(b'@301957z' + compressed + comment.encode()) == f'S57LN: {comment} | 40.0000N 75.0000W'
     assert format_line(b'!' + compressed) == 'S57LN: 40.0000N 75.0000W'
-    assert format_line(b'`\x1cG[\x1f\x1d >/Alta Gracia') == 'S57LN: Alta Gracia'
+    mic_e_cases = [
+        (b'', 'Mic-E'),
+        (b'Plain text (8', 'Plain text (8'),
+        (b'>Alta Gracia^', 'Alta Gracia'),
+        (b']"4T}C\xf3rdoba=', 'Córdoba | Alt. 61 m'),
+        (b'\x60"4T}C\xf3rdoba_3', 'Córdoba | Alt. 61 m'),
+        (b'\x60Pe\xf1\xf3n_ \r\n', 'Peñón'),
+        (b"'Alta Gracia(8", 'Alta Gracia'),
+        (b"'Alta Gracia|4", 'Alta Gracia'),
+        (b"\x60C\xf3rdoba_z", 'Córdoba_z'),  # Unrecognized suffix stays with the comment.
+        (b' ' + base91(9980)[1:] + b'}', 'Alt. -20 m'),
+        (b'"4T}', 'Alt. 61 m'),
+        (b']"4T', '"4T'),  # A truncated altitude field stays as text.
+        (b']"4 }Comentario', '"4 }Comentario'),
+        (b"\x60ABcd", 'Mic-E'),
+        (b"'7200007100", 'Mic-E'),
+        (b"\x1d\x00\x80\xff\x01\x0a", 'Mic-E'),
+        (b'\x1d\x00', 'Mic-E'),
+        (b'>', 'Mic-E'),
+        (b'\r\n', 'Mic-E'),
+    ]
+    for status, expected in mic_e_cases:
+        assert format_line(MIC_E_HEADER + status) == f'S57LN: {expected}', status
+    assert format_line(b"'" + MIC_E_HEADER[1:] + b']Alta Gracia=') == 'S57LN: Alta Gracia'
     assert format_line(b':LU1ABC   :mensaje{02') == 'S57LN>LU1ABC: mensaje{02'
     assert format_line(b'>301957zBuen dia') == 'S57LN: Buen dia'
     assert format_line(b'!BAD/XYZ') == 'S57LN: !BAD/XYZ'
@@ -172,6 +196,8 @@ def main():
         assert not decode(modulate(frame_bits(payload, corrupted=True)))
         assert not decode(modulate(frame_bits(payload, control=0)))
         assert not decode(modulate(bits), reset_at=8192)
+        mic_e = MIC_E_HEADER + b'\x60"4T}C\xf3rdoba_3'
+        assert decode(modulate(frame_bits(mic_e, destination='ABCDEF'))) == [(b'K4DEMO-12', mic_e)]
         test_format(decoder)
         test_history(Path(temp))
         print('Valid WAV and maximum-length APRS frames decoded. Invalid and interrupted frames rejected.')
