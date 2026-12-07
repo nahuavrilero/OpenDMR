@@ -61,6 +61,7 @@ typedef enum {
 typedef struct {
     hotspot_show_t show;
     bool bluedv;
+    bool ysf;
     bool pocsag;           // MMDVMHost has set the POCSAG mode
     uint32_t rx_freq;      // 10 Hz units
     uint32_t tx_freq;
@@ -73,5 +74,9 @@ typedef struct {
 } hotspot_status_t;
 
 void hotspot_get_status(hotspot_status_t *status);
+
+// Called by the YSF demodulator. UART writes stay in the hotspot task.
+void hotspot_ysf_rx(const uint8_t *dibits);
+bool hotspot_ysf_tx_allowed(void);
 
 #endif

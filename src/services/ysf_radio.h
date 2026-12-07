@@ -47,6 +47,15 @@ typedef struct {
 
 void ysf_radio_start(void);
 void ysf_radio_stop(void);
+// The MMDVM hotspot owns the same modem, with raw YSF frames in place of local audio.
+#define YSF_HOTSPOT_FRAME_BYTES 120
+void ysf_radio_hotspot_start(void);
+void ysf_radio_hotspot_config(uint16_t delay_ms, bool low_deviation);
+void ysf_radio_hotspot_cancel(void);
+bool ysf_radio_hotspot_ready(void);
+bool ysf_radio_hotspot_sending(void);
+uint8_t ysf_radio_hotspot_space(void);
+bool ysf_radio_hotspot_enqueue(const uint8_t data[YSF_HOTSPOT_FRAME_BYTES]);
 bool ysf_radio_call(ysf_call_t *out);     // the call now (false: none)
 bool ysf_radio_heard_within(uint32_t ms); // a frame decoded in the last ms (the scan)
 // The channel's DG-ID (tx_target_apply()): transmitted; any received (the call's shown)
