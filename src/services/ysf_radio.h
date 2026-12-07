@@ -31,6 +31,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ysf_core.h"
+
 // The YSF (System Fusion) receiver and transmitter (ysf/README.md): the HR_C7000's recording of the discriminator
 // (8 kHz) demodulated in software (p25_demod.c with YSF's sync: the same C4FM at 4800 symbols/s), the dibits into
 // ysf_core.c, the V/D mode 2 ("DN") AMBE+2 frames through our vocoder to the speaker through the prompt FIFO.
@@ -54,6 +56,7 @@ void ysf_radio_hotspot_config(uint16_t delay_ms, bool low_deviation);
 void ysf_radio_hotspot_cancel(void);
 bool ysf_radio_hotspot_ready(void);
 bool ysf_radio_hotspot_sending(void);
+void ysf_radio_hotspot_caller(bool transmitting, ysf_caller_t *out);
 uint8_t ysf_radio_hotspot_space(void);
 bool ysf_radio_hotspot_enqueue(const uint8_t data[YSF_HOTSPOT_FRAME_BYTES]);
 bool ysf_radio_call(ysf_call_t *out);     // the call now (false: none)

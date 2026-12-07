@@ -245,18 +245,12 @@ static void on_end(void)
     if (!call.active || !rx.dch_ok[0] || ((f->fi != YSF_FI_HC) && !taken)) {
         return;
     }
-    if (f->fi == YSF_FI_HC) { // CSD1: the destination, the caller
+    int source = ysf_caller_offset(f);
+    if (source >= 0) {
+        set_text(call.src, rx.dch[0] + source);
+    }
+    if (source == YSF_CALL_LEN || (f->dt == YSF_DT_VD2 && f->fn == 0)) {
         set_text(call.dst, rx.dch[0]);
-        set_text(call.src, rx.dch[0] + YSF_CALL_LEN);
-    } else if (f->dt == YSF_DT_VD2) { // 10 bytes by the frame number: 0 the destination, 1 the caller
-        if (f->fn == 0) {
-            set_text(call.dst, rx.dch[0]);
-        } else if (f->fn == 1) {
-            set_text(call.src, rx.dch[0]);
-        }
-    } else if ((f->dt == YSF_DT_VD1) && (f->fn == 0)) { // V/D mode 1: CSD1 in frame 0
-        set_text(call.dst, rx.dch[0]);
-        set_text(call.src, rx.dch[0] + YSF_CALL_LEN);
     }
 }
 
@@ -616,6 +610,21 @@ static volatile bool hotspot_tx_cancelled, hotspot_tx_keyed;
 static volatile uint16_t hotspot_tx_delay;
 static volatile bool hotspot_narrow;
 static bool hotspot_rx_active;
+static ysf_caller_t hotspot_callers[2];
+
+static void hotspot_publish_caller(bool transmitting, const ysf_caller_t *info)
+{
+    taskENTER_CRITICAL();
+    hotspot_callers[transmitting] = *info;
+    taskEXIT_CRITICAL();
+}
+
+void ysf_radio_hotspot_caller(bool transmitting, ysf_caller_t *out)
+{
+    taskENTER_CRITICAL();
+    *out = hotspot_callers[transmitting];
+    taskEXIT_CRITICAL();
+}
 
 void ysf_radio_hotspot_config(uint16_t delay_ms, bool low_deviation)
 {
@@ -689,8 +698,9 @@ static bool hotspot_take(void)
 static void hotspot_rx_end(void)
 {
     if (hotspot_rx_active) {
-        hotspot_ysf_rx(NULL);
+        hotspot_ysf_rx(NULL, true);
         hotspot_rx_active = false;
+        hotspot_publish_caller(false, &(ysf_caller_t){0});
     }
 }
 
@@ -704,11 +714,21 @@ static void hotspot_dibit(void *ctx, int dibit)
     }
 
     switch (ysf_rx_dibit(&rx, (uint8_t)dibit)) {
-    case YSF_RX_FRAME:
-        hotspot_ysf_rx(rx.dib);
+    case YSF_RX_FRAME: {
+        bool ended = rx.fich_ok && rx.fich.fi == YSF_FI_TC;
+        if (rx.fich_ok && !ended) {
+            ysf_caller_t info;
+            ysf_radio_hotspot_caller(false, &info);
+            ysf_caller_update(&info, &rx.fich, rx.dch_ok[0] ? rx.dch[0] : NULL);
+            hotspot_publish_caller(false, &info);
+        } else if (ended) {
+            hotspot_publish_caller(false, &(ysf_caller_t){0});
+        }
+        hotspot_ysf_rx(rx.dib, ended);
         last_frame = xTaskGetTickCount();
-        hotspot_rx_active = rx.fich.fi != YSF_FI_TC;
+        hotspot_rx_active = !ended;
         break;
+    }
     case YSF_RX_LOST:
         hotspot_rx_end();
         break;
@@ -722,6 +742,7 @@ static void hotspot_rx_init(void)
     p25_demod_init_sync(&dm, hotspot_dibit, NULL, &DEMOD_SYNC);
     ysf_rx_init(&rx);
     hotspot_rx_active = false;
+    hotspot_publish_caller(false, &(ysf_caller_t){0});
 }
 
 static void hotspot_poll(void)
@@ -745,6 +766,9 @@ static void hotspot_transmit(void)
         return;
     }
 
+    ysf_caller_t info = {0};
+    ysf_caller_decode(&info, tx_dibits);
+    hotspot_publish_caller(true, &info);
     afrx_fifo_prepare(hotspot_narrow ? ysf_tx_dev / 2 : ysf_tx_dev);
     // Limit lead-in to the capacity available before keying, and keep at least 40 ms.
     uint8_t lead_block[HOTSPOT_TX_MARGIN];
@@ -766,6 +790,8 @@ static void hotspot_transmit(void)
     while (keyed && !hotspot_tx_cancelled && p25_phy_tx_underrun == 0) {
         if (p25_phy_tx_room() >= YSF_FRAME_DIBITS + HOTSPOT_TX_MARGIN && hotspot_take()) {
             p25_phy_tx_put(tx_dibits, YSF_FRAME_DIBITS);
+            ysf_caller_decode(&info, tx_dibits);
+            hotspot_publish_caller(true, &info);
         } else if (p25_phy_tx_level() <= HOTSPOT_TX_MARGIN) {
             break;
         } else {

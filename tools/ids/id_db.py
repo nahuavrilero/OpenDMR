@@ -19,6 +19,7 @@ sector (HEADER_AT), the rest below it from its base (a 4 KB boundary). Little en
   header: "ODID", version, 3 reserved, records, blocks, countries, base, size (from base to the header), then the
           offsets from the base of: the block index, the blocks, the prefix map, the country names, the country
           directory, the names, the places of other countries; then the field classes (5 x 4 widths)
+  offset 28: optional CIX1 callsign index (0 for an ID-only image)
   block index: the first ID of each block (u32)
   block (4 KB): 0xD1, 0, record count (u16), then the records, bit packed (most significant bit first)
   prefix map: 1000 bytes, the country of each ID's first 3 digits (0xFF: none)
@@ -56,7 +57,12 @@ sys.path.insert(0, os.path.join(HERE, '..', 'common'))
 import cable_speed  # noqa: E402
 WINDOW_SIZE = 0x900000           # src/drivers/flash.h FLASH_WINDOW_SIZE
 HEADER_AT = WINDOW_SIZE - 0x1000  # src/services/dmr_ids.c NEW_HEADER
-MAX_SIZE = 0x400000              # below: the OpenGD77 database
+MAX_ID_ONLY_SIZE = 0x400000     # the original ODID allocation
+MIN_INDEXED_BASE = 0x400000     # above the legacy OpenGD77 area used by the web CPS
+MAX_INDEXED_SIZE = HEADER_AT - MIN_INDEXED_BASE
+INDEX_CALL = re.compile(r'[A-Z0-9]+(?:/[A-Z0-9]+)*', re.ASCII)
+MAX_CANDIDATES = 16
+FEATURE_CALLSIGN_INDEX = 0x1000  # src/services/cable_link.c
 SECTOR = 0x1000
 BLOCK = 0x1000
 CHUNK_WRITE = 1024               # bytes of an 'X' 2 (the radio's request buffer: 1536)
@@ -189,7 +195,51 @@ def string_list(entries):
     return head + b''.join(struct.pack('<I', start + o) for o in offsets) + bytes(body)
 
 
-def build(rows):
+def callsign_index(rows):
+    """CIX1: bucket offsets and sorted u8 fingerprint/u24 ID pairs."""
+    preferred = {}
+    for rid, call, name, city, state, country in rows:
+        call = call.strip(' ').upper()
+        if (len(call) > 10 or not INDEX_CALL.fullmatch(call) or
+                not any('0' <= c <= '9' for c in call) or not any('A' <= c <= 'Z' for c in call)):
+            continue
+        rank = (sum(bool(x) for x in (name, city, state, country)), -rid)
+        if call not in preferred or rank > preferred[call]:
+            preferred[call] = rank
+    if not preferred:
+        return b'', 0
+
+    buckets = 16
+    while buckets < 4096 and len(preferred) > 80 * buckets:
+        buckets *= 2
+
+    pairs = []
+    for call, (_, neg_id) in preferred.items():
+        h = 2166136261
+        for c in call:
+            h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
+        pairs.append(((h & (buckets - 1)) << 32) | ((h >> 24) << 24) | -neg_id)
+    pairs.sort()
+
+    index = bytearray(12 + 4 * (buckets + 1 + len(pairs)))
+    struct.pack_into('<4sII', index, 0, b'CIX1', len(pairs), buckets)
+    at, run, last_key = 0, 0, -1
+    for bucket in range(buckets):
+        struct.pack_into('<I', index, 12 + (4 * bucket), at)
+        while at < len(pairs) and pairs[at] >> 32 == bucket:
+            pair = pairs[at]
+            key = pair >> 24
+            run = run + 1 if key == last_key else 1
+            if run > MAX_CANDIDATES:
+                raise ValueError('too many callsign hash collisions (try a country filter)')
+            last_key = key
+            struct.pack_into('<I', index, 12 + 4 * (buckets + 1 + at), pair & 0xFFFFFFFF)
+            at += 1
+    struct.pack_into('<I', index, 12 + (4 * buckets), at)
+    return index, len(pairs)
+
+
+def build(rows, indexed=True):
     # countries: by number of records; a prefix's country: the one most of its IDs have
     by_country = collections.Counter(x[5] for x in rows)
     countries = [c for c, _ in by_country.most_common()]
@@ -323,20 +373,23 @@ def build(rows):
     off_names = add(string_list([n.encode() for n in names]))
     off_other = add(b''.join(struct.pack('<I', (number[o[0]] << 24) | place_no[o[0]][(o[1], o[2])])
                              for o in other_list))
+    search, callsigns = callsign_index(rows) if indexed else (b'', 0)
+    off_callsigns = add(search) if search else 0
     body = b''.join(blocks) + bytes(tables)
     body += b'\xff' * ((-len(body)) % SECTOR)
-    if len(body) > MAX_SIZE:
-        sys.exit('%.2f MB: more than the %d MB the database may take (--countries)' % (len(body) / 1e6,
-                                                                                      MAX_SIZE >> 20))
+    limit = MAX_INDEXED_SIZE if off_callsigns else MAX_ID_ONLY_SIZE
+    if len(body) > limit:
+        raise ValueError('%.2f MB: exceeds the %.2f MB database area (try --countries)' % (len(body) / 1e6,
+                                                                                       limit / 1e6))
     base = HEADER_AT - len(body)
     header = b'ODID' + bytes([1, 0, 0, 0]) + struct.pack('<IIIII', len(rows), len(blocks), len(countries), base,
                                                          len(body))
-    header += struct.pack('<IIIIIII', 0, off_index, off_prefix, off_countries, off_directory, off_names, off_other)
+    header += struct.pack('<IIIIIII', off_callsigns, off_index, off_prefix, off_countries, off_directory, off_names, off_other)
     header += bytes(w for k in FIELDS for w in classes[k])
     header += struct.pack('<I', zlib.crc32(body))
     header += b'\xff' * (SECTOR - len(header))
     stats = dict(records=len(rows), blocks=len(blocks), tables=len(tables), countries=len(countries),
-                 names=len(names), classes=classes)
+                 names=len(names), classes=classes, callsigns=callsigns, index_bytes=len(search))
     return base, body, header, stats
 
 
@@ -344,9 +397,13 @@ def write(port_name, path, speed='auto'):
     import serial
     data = open(path, 'rb').read()
     header, body = data[:SECTOR], data[SECTOR:]
-    if header[:4] != b'ODID':
+    if len(header) != SECTOR or header[:5] != b'ODID\x01':
         sys.exit('%s: not a database of this tool' % path)
-    base = struct.unpack_from('<I', header, 20)[0]
+    base, size, callsigns = struct.unpack_from('<III', header, 20)
+    limit = MAX_INDEXED_SIZE if callsigns else MAX_ID_ONLY_SIZE
+    if (not 0 < size <= limit or size % SECTOR or len(body) != size or base != HEADER_AT - size or
+            zlib.crc32(body) != struct.unpack_from('<I', header, 76)[0]):
+        sys.exit('%s: invalid database size, address or CRC' % path)
     port = serial.Serial(port_name, 115200, timeout=0.5)
     time.sleep(0.2)
 
@@ -398,6 +455,14 @@ def write(port_name, path, speed='auto'):
 
     start = time.time()
     find()
+    if size > MAX_ID_ONLY_SIZE:
+        # An expanded image uses extra sectors reserved for it by compatible firmware only.
+        if not request(b'R\x09' + struct.pack('>IH', 0, 0), b'R'):
+            sys.exit('cannot read Radio Info from the radio')
+        length = int.from_bytes(port.read(2), 'big')
+        info = port.read(length)
+        if len(info) < 46 or not struct.unpack_from('<H', info, 44)[0] & FEATURE_CALLSIGN_INDEX:
+            sys.exit('this firmware does not support the expanded area (use build --no-callsign-index)')
     baud = cable_speed.start(port, speed, check)
     count = len(body) // SECTOR
     print('%d baud; comparing %d sectors' % (baud, count + 1))
@@ -554,6 +619,7 @@ def main():
     b.add_argument('--csv', help="RadioID's user.csv (default: download it)")
     b.add_argument('--countries', help='only these, comma separated, as RadioID names them')
     b.add_argument('-o', '--output', default='ids.bin')
+    b.add_argument('--no-callsign-index', action='store_true', help='build the original ID-only image')
     c = sub.add_parser('check', help='read every record of a packed database back, as the firmware does')
     c.add_argument('file', nargs='?', default='ids.bin')
     c.add_argument('--csv', help="RadioID's user.csv it was built from (default: download it)")
@@ -572,12 +638,16 @@ def main():
         rows = load(args.csv, args.countries)
         if not rows:
             sys.exit('no records')
-        base, body, header, stats = build(rows)
+        try:
+            base, body, header, stats = build(rows, indexed=not args.no_callsign_index)
+        except ValueError as e:
+            sys.exit(str(e))
         with open(args.output, 'wb') as f:
             f.write(header + body)
         print('%d records, %d countries: %.2f MB (records %.2f MB, tables %.2f MB) at 0x%06X - 0x%06X of the window'
               % (stats['records'], stats['countries'], len(body) / 1e6, stats['blocks'] * BLOCK / 1e6,
                  stats['tables'] / 1e6, base, HEADER_AT + SECTOR))
+        print('%d indexed callsigns (%d bytes)' % (stats['callsigns'], stats['index_bytes']))
     elif args.command == 'countries':
         write_countries(load(args.csv, None), os.path.normpath(args.output))
     elif args.command == 'check':

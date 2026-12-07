@@ -27,7 +27,7 @@
  */
 
 /*
- * OpenDMR, screen: the DMR hotspot (uiHotspot.c), over every other screen while the hotspot runs
+ * OpenDMR, screen: the DMR and YSF hotspot (uiHotspot.c), over every other screen while the hotspot runs
  * (services/hotspot.c). Shown when a host talks MMDVM on the cable (hotspot_screen_hook()), it starts the hotspot;
  * the hotspot ending (MMDVMHost silent for 20 s) takes it away, the home screen's channel goes back to the radio.
  * While it is shown the hotspot tunes the radio (hotspot.c), the UI leaves it alone (UI_CHANNEL_KEPT). Keys do
@@ -46,6 +46,7 @@
 #include "fonts.h"
 #include "text.h"
 #include "hotspot.h"
+#include "qso_panel.h"
 #include "hotspot_screen.h"
 
 // The card style (widgets.h): "Hotspot" and the power on the header line; the call plain (an RX / TX tag, the caller's
@@ -177,7 +178,14 @@ static void draw(void)
         case HOTSPOT_SHOW_RX:
         case HOTSPOT_SHOW_TX:
             if (s.ysf) {
-                draw_call("YSF", tx);
+                draw_call(s.ysf_caller.source[0] ? s.ysf_caller.source : "YSF", tx);
+                qso_panel_draw_ysf_details(s.ysf_caller.source, WIDGET_SAFE, FREQ_CARD_Y + FREQ_CARD_H + 8,
+                                           FB_WIDTH - 2 * WIDGET_SAFE);
+                if (s.ysf_caller.valid) {
+                    snprintf(buffer, sizeof(buffer), "DG-ID %u", (unsigned)s.ysf_caller.dgid);
+                    (void)chip_draw_icon(WIDGET_SAFE, CALL_Y + CALL_H + CHIPS_GAP, ICONS_TALKGROUP,
+                                         buffer, &font_roboto17, (tx ? THEME_COLOUR_TX : THEME_COLOUR_RX), true);
+                }
                 break;
             }
             snprintf(buffer, sizeof(buffer), "ID %lu", (unsigned long)s.source);

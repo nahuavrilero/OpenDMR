@@ -32,6 +32,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ysf_core.h"
+
 // The DMR hotspot (hotspot.c, from the main firmware's functions/hotspot.c, OpenGD77 VK3KYY / F1RMB): the radio as
 // the MMDVM modem of MMDVMHost (Pi-Star) or BlueDV, on the programming cable (115200 8N1). With the hotspot type of
 // the general options set, an MMDVM frame on the cable starts it: the UI shows the hotspot screen (hotspot_screen.c),
@@ -70,13 +72,14 @@ typedef struct {
     uint32_t source;       // the call shown (RX or TX)
     uint32_t destination;
     bool private_call;
+    ysf_caller_t ysf_caller;
     char ip[22];           // from MMDVMHost's CAST display driver
 } hotspot_status_t;
 
 void hotspot_get_status(hotspot_status_t *status);
 
 // Called by the YSF demodulator. UART writes stay in the hotspot task.
-void hotspot_ysf_rx(const uint8_t *dibits);
+void hotspot_ysf_rx(const uint8_t *dibits, bool ended);
 bool hotspot_ysf_tx_allowed(void);
 
 #endif

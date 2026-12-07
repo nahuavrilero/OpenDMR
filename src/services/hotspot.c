@@ -178,6 +178,7 @@ static codeplug_channel_t channel; // the hotspot's (DMR, DMO), and the CW ID's 
 static bool tx_on = false;         // trxTransmissionEnabled of the main firmware: the radio asked to transmit
 #define YSF_RX_QUEUE_SIZE 3
 static uint8_t ysf_rx_queue[YSF_RX_QUEUE_SIZE][MMDVM_HEADER_LENGTH + YSF_HOTSPOT_FRAME_BYTES];
+static bool ysf_rx_ended[YSF_RX_QUEUE_SIZE];
 static uint8_t ysf_rx_head, ysf_rx_count;
 static bool ysf_rx_overflow, ysf_tx_overflow;
 static volatile bool ysf_enabled, frequency_set;
@@ -227,12 +228,14 @@ static void enqueueUSBData(const uint8_t *data, uint8_t length)
     uart0_write(data, length);
 }
 
-void hotspot_ysf_rx(const uint8_t *dibits)
+void hotspot_ysf_rx(const uint8_t *dibits, bool ended)
 {
     taskENTER_CRITICAL();
     if (running && ysf_enabled) {
         if (ysf_rx_count < YSF_RX_QUEUE_SIZE) {
-            uint8_t *frame = ysf_rx_queue[(ysf_rx_head + ysf_rx_count) % YSF_RX_QUEUE_SIZE];
+            const uint8_t index = (ysf_rx_head + ysf_rx_count) % YSF_RX_QUEUE_SIZE;
+            ysf_rx_ended[index] = ended;
+            uint8_t *frame = ysf_rx_queue[index];
             frame[0] = MMDVM_FRAME_START;
             frame[1] = dibits ? sizeof(ysf_rx_queue[0]) : 3;
             frame[2] = dibits ? MMDVM_YSF_DATA : MMDVM_YSF_LOST;
@@ -258,7 +261,9 @@ static void drain_ysf_rx(void)
     for (;;) {
         taskENTER_CRITICAL();
         bool queued = ysf_rx_count != 0;
+        bool ended = false;
         if (queued) {
+            ended = ysf_rx_ended[ysf_rx_head];
             uint8_t *next = ysf_rx_queue[ysf_rx_head];
             memcpy(frame, next, next[1]);
             ysf_rx_head = (ysf_rx_head + 1) % YSF_RX_QUEUE_SIZE;
@@ -269,7 +274,7 @@ static void drain_ysf_rx(void)
             break;
         }
         enqueueUSBData(frame, frame[1]);
-        ysf_last_rx = frame[2] == MMDVM_YSF_DATA ? systime_get_ms() : 0;
+        ysf_last_rx = ended ? 0 : systime_get_ms();
     }
 }
 
@@ -2484,7 +2489,9 @@ bool hotspot_active(void)
 
 void hotspot_get_status(hotspot_status_t *out)
 {
+    taskENTER_CRITICAL();
     *out = status;
+    taskEXIT_CRITICAL();
 }
 
 static void hotspot_task(void *arg)
@@ -2520,9 +2527,18 @@ static void hotspot_task(void *arg)
                 drain_ysf_rx();
                 const bool receiving = ysf_last_rx && (systime_get_ms() - ysf_last_rx < 350u);
                 const uint8_t command = receiving ? HOTSPOT_RX_START : HOTSPOT_RX_IDLE;
-                const hotspot_show_t show = ysf_radio_hotspot_sending() ? HOTSPOT_SHOW_TX :
+                const bool transmitting = ysf_radio_hotspot_sending();
+                const hotspot_show_t show = transmitting ? HOTSPOT_SHOW_TX :
                                             (receiving ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
-                if (show != status.show) {
+                ysf_caller_t info = {0};
+                if (transmitting || receiving) {
+                    ysf_radio_hotspot_caller(transmitting, &info);
+                }
+                if (show != status.show || info.valid != status.ysf_caller.valid ||
+                    info.dgid != status.ysf_caller.dgid || strcmp(info.source, status.ysf_caller.source)) {
+                    taskENTER_CRITICAL();
+                    status.ysf_caller = info;
+                    taskEXIT_CRITICAL();
                     uiHotspotUpdateScreen(command);
                 }
             }

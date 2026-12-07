@@ -857,7 +857,9 @@ Simplex (DMO); the frequency, colour code and power are set by the host. The hot
 For YSF, select **MMDVM** on the radio and enable **System Fusion** as the only mode in MMDVMHost. Configure the
 same RX and TX frequency, use the cable's serial port at 115200 baud, and disable the host's CW ID for the YSF
 profile. Enable **System Fusion Network** to connect to a YSF gateway. The radio forwards raw YSF frames in
-both directions and shows YSF activity on the hotspot screen. Switch the host back to the DMR profile to use
+both directions and shows the caller's callsign and DG-ID on the hotspot screen for RF and network calls. With an
+indexed OpenDMR ID database, the YSF call screens also show the caller's name, place and country when available.
+The tool `tools/ids/id_db.py build` writes the indexed format by default. Switch the host back to the DMR profile to use
 DMR. BlueDV still uses the DMR hotspot.
 
 ### Firmware update

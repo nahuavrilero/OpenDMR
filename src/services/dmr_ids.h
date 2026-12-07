@@ -51,6 +51,8 @@ typedef struct {
 } dmr_ids_info_t;
 
 bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info);           // false: not in it (or no database of ours)
+uint32_t dmr_ids_revision(void); // changes when the CPS reloads the database
+bool dmr_ids_info_callsign(const char *text, dmr_ids_info_t *info); // requires an indexed ODID, for the UI task
 bool dmr_ids_country(uint32_t id, char *country, size_t size); // from the ID's first digits, in the database or not
 
 // The text of a caller: its private call contact or its database entry, in the order of the settings; "" when none
