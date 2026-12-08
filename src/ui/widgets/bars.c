@@ -110,10 +110,11 @@ void bars_draw_status(const bars_status_t *data)
         right -= font_text_width(&font_roboto17, buffer) + 8;
     }
 
-    // the GPS on: its pin, dim while it searches, lit with a fix
+    // the GPS on: an outline while it searches, the same pin filled with a fix
     if (settings_valid() && (settings.gps >= GPS_MODE_ON)) {
-        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2, ICONS_LOCATION,
-                   (gps_has_fix() ? text : label));
+        bool fixed = gps_has_fix();
+        icons_draw(right - ICONS_WIDTH, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2,
+                   (fixed ? ICONS_GPS_FIX : ICONS_LOCATION), (fixed ? text : label));
         right -= ICONS_WIDTH + 4;
     }
 
