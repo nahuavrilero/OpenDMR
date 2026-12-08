@@ -48,6 +48,7 @@
 #include "tx_target.h"
 #include "tx_screen.h"
 #include "aprs.h"
+#include "lock_screen.h"
 
 // The card style (widgets.h), as the caller's card (qso_panel.c) but for the transmission: the label on the header
 // line, a card with the transmit colour's edge (the title large, the frequency under it), a chip under it (the TG or
@@ -148,6 +149,9 @@ bool tx_screen_send_dtmf(const uint8_t *code)
     char shown[CODEPLUG_DTMF_CODE_LENGTH + 1];
     uint8_t length = 0;
 
+    if (lock_screen_refuses_tx()) {
+        return false; // before the sequence is set: the next PTT would send it
+    }
     if (!radio_get_channel(&channel) || (channel.mode == CODEPLUG_MODE_DMR)) {
         return false;
     }
@@ -479,7 +483,7 @@ static void draw_frequency(int32_t x, int32_t right, int32_t baseline, theme_col
 
     digit_entry_format_frequency(tx.channel.tx_freq, buffer, sizeof(buffer));
     (void)freq_text_draw(x, baseline - style->large->ascent, buffer, style, colour);
-    draw_text(right, baseline - font_roboto12.ascent, "MHz", &font_roboto12, FONT_ALIGN_RIGHT,
+    draw_text(right, baseline - FREQ_UNIT_FONT->ascent, "MHz", FREQ_UNIT_FONT, FONT_ALIGN_RIGHT,
               THEME_COLOUR_TEXT_DIM);
 }
 
@@ -510,6 +514,9 @@ static void draw_refused(void)
     } else if (tx.refused == RADIO_TX_RX_MODE) {
         snprintf(big, sizeof(big), "%s %s", codeplug_mode_name(tx.channel.mode), text(TEXT_RX_ONLY));
         hint = text(TEXT_UI_RX_MODE_HINT);
+    } else if (tx.refused == RADIO_TX_NO_CALLSIGN) {
+        snprintf(big, sizeof(big), "%s", text(TEXT_NO_CALLSIGN));
+        hint = text(TEXT_UI_NO_CALLSIGN_HINT);
     } else {
         snprintf(big, sizeof(big), "%s", text(TEXT_OUT_OF_BAND));
         hint = text(TEXT_UI_OUT_OF_BAND_HINT);
@@ -537,7 +544,8 @@ static void draw_refused(void)
 static void draw_timer(void)
 {
     uint32_t tot = tx.channel.tot * TOT_UNIT_S;
-    uint32_t elapsed = (tx.state == TX_ON) ? elapsed_s() : 0;
+    int32_t since = (int32_t)(ui_frame_ms() - tx.start_ms); // the frame's time: the same second in each window
+    uint32_t elapsed = ((tx.state == TX_ON) && (since > 0)) ? ((uint32_t)since / 1000) : 0;
     uint32_t seconds = (tot > 0) ? ((elapsed < tot) ? (tot - elapsed) : 0) : elapsed;
     bool warning = (tot > 0) && (seconds <= WARNING_S);
     int32_t label_y = TIMER_Y + font_roboto44_bold.ascent - font_roboto17.ascent;

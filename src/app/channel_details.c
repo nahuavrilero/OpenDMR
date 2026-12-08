@@ -202,7 +202,7 @@ static void format_css(const char *direction, uint16_t tone, char *label, size_t
     bool dcs = ((tone != CODEPLUG_CSS_NONE) && (tone & TONES_DCS));
 
     snprintf(label, label_size, "%s %s", direction, (dcs ? "DCS" : "CTCSS"));
-    if ((edit->mode != CODEPLUG_MODE_FM) || (edit->aprs_config_index != 0)) {
+    if (edit->mode != CODEPLUG_MODE_FM) { // a channel with an APRS configuration too (#400): its voice uses them
         snprintf(out, size, "%s", text(TEXT_N_A));
     } else if (tone == CODEPLUG_CSS_NONE) {
         snprintf(out, size, "%s", text(TEXT_NONE));
@@ -314,7 +314,6 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
 {
     bool on = (direction > 0);
     bool fm = !is_dmr();
-    bool aprs = (edit->aprs_config_index != 0);
 
     switch (item) {
         case ITEM_RX:
@@ -365,7 +364,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             break;
         case ITEM_RX_CSS:
         case ITEM_TX_CSS:
-            if (fm && !aprs && !is_nxdn() && !is_m17() && !is_ysf() && !is_dstar()) {
+            if (fm && !is_nxdn() && !is_m17() && !is_ysf() && !is_dstar()) {
                 {
                     uint16_t *tone = ((item == ITEM_RX_CSS) ? &edit->rx_tone : &edit->tx_tone);
 
@@ -928,7 +927,7 @@ static void draw_entry(int item)
     if (id) {
         digit_entry_draw(&entry, x, card_y + 10); // roboto44: the digits' baseline 51 rows down the card
     } else {
-        draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", &font_roboto12, FONT_ALIGN_RIGHT,
+        draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", FREQ_UNIT_FONT, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_DIM);
         (void)digit_entry_draw_freq(&entry, x, card_y + 51 - FREQ_STYLE_VFO.large->ascent, &FREQ_STYLE_VFO);
     }

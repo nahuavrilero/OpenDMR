@@ -80,6 +80,7 @@
 #include "tx_target.h"
 #include "dual_watch.h"
 #include "p25_radio.h"
+#include "nxdn_id.h"
 
 #define BIT_DUAL_WATCH    (1UL << 10) // BIT_DUAL_WATCH (BIT_UNUSED_1)
 #define BIT_DW_TX_1       (1UL << 25) // the selected path: the first (neither, older settings: the first too)
@@ -129,6 +130,7 @@ typedef struct {
 } path_t;
 
 static path_t paths[2];
+static uint16_t nxdn_src; // our NXDN ID, read with the paths (nxdn_id_get() reads the flash; path_target(): each event)
 static int current = 0;
 static state_t state = STATE_WATCHING;
 static uint32_t state_ms;  // when the path was tuned, or the state started
@@ -279,7 +281,10 @@ static void load_path(int i)
         snprintf(p->name, sizeof(p->name), "VFO %c", (n == 1) ? 'B' : 'A');
     }
     p->talk_group = 9; // as the VFO screen when nothing is set
-    if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25)) {
+    if (p->channel.mode == CODEPLUG_MODE_NXDN) {
+        p->talk_group = 1; // NXDN: TG 1 when nothing is set (tx_target_apply())
+        nxdn_src = nxdn_id_get();
+    } else if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25)) {
         return;
     }
     if (home) {
@@ -317,7 +322,8 @@ static void load_paths(void)
     }
 }
 
-// A path's target for the radio: DMR its TX ID, P25 its NAC and talk group (trunk following's too); the selected one
+// A path's target for the radio: DMR its TX ID, P25 its NAC and talk group (trunk following's too), NXDN its RAN and
+// group or unit (16 bits, else TG 1), M17 its CAN, YSF its DG-ID, D-STAR its route; the selected one
 // the home screen's, set when its channel is asked (tx_target_apply(): also when the other path is on the radio, so
 // it is set again after each event, radio_channel())
 static void path_target(int i)
@@ -329,6 +335,18 @@ static void path_target(int i)
         dmr_set_tx_id(paths[i].talk_group);
     } else if (paths[i].channel.mode == CODEPLUG_MODE_P25) {
         p25_radio_set_target(codeplug_p25_nac(&paths[i].channel), (uint16_t)paths[i].talk_group);
+    } else if (paths[i].channel.mode == CODEPLUG_MODE_NXDN) {
+        uint32_t id = paths[i].talk_group & CODEPLUG_CONTACT_ID_MAX;
+        bool fits = (id != 0) && (id <= 0xFFFF);
+
+        nxdn_radio_set_target(codeplug_nxdn_ran(&paths[i].channel), nxdn_src, fits ? (uint16_t)id : 1,
+                              fits && ((paths[i].talk_group >> 24) == TX_TARGET_PC_FLAG));
+    } else if (paths[i].channel.mode == CODEPLUG_MODE_M17) {
+        m17_radio_set_can(codeplug_m17_can(&paths[i].channel));
+    } else if (paths[i].channel.mode == CODEPLUG_MODE_YSF) {
+        ysf_radio_set_dgid(codeplug_ysf_dgid(&paths[i].channel));
+    } else if (paths[i].channel.mode == CODEPLUG_MODE_DSTAR) {
+        dstar_radio_set_channel(codeplug_dstar_via_repeater(&paths[i].channel));
     }
 }
 
@@ -651,6 +669,78 @@ static void tone_text(const codeplug_channel_t *ch, char *out, size_t size)
     }
 }
 
+// Who is calling on a path being received, for its panel: the callsign of an ID found in the ID list (*id the ID, shown
+// too), or the ID itself (*id 0); a callsign mode's callsign (M17, YSF, D-STAR); a P25 call with no identity: Unknown.
+// false: not known yet (DMR before its LC, P25 before its LDU1, a late entry ...)
+static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, uint32_t *id)
+{
+    dmr_call_t dmr;
+    p25_call_t p25;
+    nxdn_call_t nxdn;
+    m17_call_t m17;
+    ysf_call_t ysf;
+    dstar_call_t dstar;
+    uint32_t number;
+
+    *id = 0;
+    switch (ch->mode) {
+        case CODEPLUG_MODE_DMR:
+            if (!frame_dmr_call(&dmr)) {
+                return false;
+            }
+            number = dmr.source;
+            break;
+        case CODEPLUG_MODE_P25:
+            if (!frame_p25_call(&p25) || !p25.src_known) {
+                return false;
+            }
+            if ((p25.src == 0) || (p25.src == P25_UNIT_ALL)) {
+                snprintf(who, size, "%s", text(TEXT_UNKNOWN)); // as the call panel (#324)
+                return true;
+            }
+            if (!dmr_ids_lookup_for(CODEPLUG_MODE_P25)) { // its ID only (#126)
+                snprintf(who, size, "%lu", (unsigned long)p25.src);
+                return true;
+            }
+            number = p25.src;
+            break;
+        case CODEPLUG_MODE_NXDN: // its own IDs: not looked up in the DMR ID list
+            if (!frame_nxdn_call(&nxdn) || (nxdn.src == 0)) {
+                return false;
+            }
+            snprintf(who, size, "%u", (unsigned)nxdn.src);
+            return true;
+        case CODEPLUG_MODE_M17:
+            if (!frame_m17_call(&m17) || (m17.src[0] == '\0')) {
+                return false;
+            }
+            snprintf(who, size, "%s", m17.src);
+            return true;
+        case CODEPLUG_MODE_YSF:
+            if (!frame_ysf_call(&ysf) || (ysf.src[0] == '\0')) {
+                return false;
+            }
+            snprintf(who, size, "%s", ysf.src);
+            return true;
+        case CODEPLUG_MODE_DSTAR:
+            if (!frame_dstar_call(&dstar) || (dstar.my1[0] == '\0')) {
+                return false;
+            }
+            snprintf(who, size, "%s", dstar.my1);
+            return true;
+        default:
+            return false;
+    }
+    dmr_ids_caller_text(number, who, size); // "callsign name": the callsign only
+    who[strcspn(who, " ")] = '\0';
+    if (who[0] != '\0') {
+        *id = number;
+    } else {
+        snprintf(who, size, "%lu", (unsigned long)number);
+    }
+    return true;
+}
+
 static void draw_panel(int i, int tx)
 {
     const path_t *p = &paths[i];
@@ -665,11 +755,10 @@ static void draw_panel(int i, int tx)
     int power = (ch->libre_dmr_power != 0) ? (ch->libre_dmr_power - 1) : settings.tx_power_level;
     char buffer[48];
     char detail[32];
-    dmr_call_t call;
     static const font_t *const name_fonts[] = {&font_roboto32_bold, &font_roboto24_bold};
     layout_row_t rows[ROWS];
 
-    if (!fb_strip_hits(top, top + CARD_H)) {
+    if (!fb_window_rows(top, top + CARD_H)) {
         return;
     }
     for (int r = 0; r < ROWS; r++) {
@@ -695,19 +784,11 @@ static void draw_panel(int i, int tx)
         card_draw(top, top + CARD_H, CARD_RADIUS, false, 0);
     }
 
-    // A DMR call heard on this path: who is talking takes the large line, the path's name goes to the header
-    bool caller = receiving && (ch->mode == CODEPLUG_MODE_DMR) && frame_dmr_call(&call);
-    bool known = false; // its callsign: the large line, the ID top right; else the ID large
+    // A call heard on this path: who is talking takes the large line, the path's name goes to the header
     char who[LAST_HEARD_TEXT_SIZE];
-
-    if (caller) {
-        dmr_ids_caller_text(call.source, who, sizeof(who)); // "callsign name": the callsign only
-        who[strcspn(who, " ")] = '\0';
-        known = (who[0] != '\0');
-        if (!known) {
-            snprintf(who, sizeof(who), "%lu", (unsigned long)call.source);
-        }
-    }
+    uint32_t caller_id = 0;
+    bool caller = receiving && path_caller(ch, who, sizeof(who), &caller_id);
+    bool known = (caller_id != 0); // an ID with its callsign: the callsign large, the ID top right
 
     // The header: CH n or VFO (a call: the path's name); on the far right the transmit path's tag, white on the
     // transmit colour, its place kept on both paths (nothing moves when the transmit path or the right side changes);
@@ -724,7 +805,7 @@ static void draw_panel(int i, int tx)
         }
         right -= 6;
         if (known) {
-            snprintf(buffer, sizeof(buffer), "ID %lu", (unsigned long)call.source);
+            snprintf(buffer, sizeof(buffer), "ID %lu", (unsigned long)caller_id);
             right -= font_text_width(small, buffer);
             draw_text(right, text_y, buffer, small, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
         } else {
@@ -813,8 +894,10 @@ static void draw_panel(int i, int tx)
         }
         if (ch->mode == CODEPLUG_MODE_DMR) {
             // the timeslot, the colour code, the TG (no squelch on DMR: the line's room is theirs)
-            snprintf(detail, sizeof(detail), "TS%d  CC%u  TG %lu", ((ch->flag2 & 0x40) ? 2 : 1),
-                     (unsigned)codeplug_colour_code(ch), (unsigned long)(p->talk_group & CODEPLUG_CONTACT_ID_MAX));
+            snprintf(detail, sizeof(detail), "TS%d  CC%u  %s %lu", ((ch->flag2 & 0x40) ? 2 : 1),
+                     (unsigned)codeplug_colour_code(ch),
+                     ((p->talk_group >> 24) == TX_TARGET_PC_FLAG) ? "PC" : "TG", // a private call (## on DMR, #344)
+                     (unsigned long)(p->talk_group & CODEPLUG_CONTACT_ID_MAX));
         } else {
             tone_text(ch, detail, sizeof(detail));
         }
@@ -837,8 +920,8 @@ static void draw(void)
 
     status.state = frame_receiving() ? BARS_RECEIVING : BARS_IDLE;
     bars_draw_status(&status);
-    draw_panel(0, tx_path(systime_get_ms()));
-    draw_panel(1, tx_path(systime_get_ms()));
+    draw_panel(0, tx_path(ui_frame_ms()));
+    draw_panel(1, tx_path(ui_frame_ms()));
     if (typing) {
         bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE)); // as on the home screens
     } else {

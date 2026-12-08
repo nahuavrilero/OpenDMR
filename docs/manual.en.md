@@ -187,8 +187,9 @@ The one the keys change is white, with a ^ in its colour under each digit its st
 the 2nd to 4th decimals, 25 kHz the 2nd and 3rd, 6.25 kHz the 3rd to 5th, 5 and 10 kHz one digit. The top line shows the VFO and the step itself.
 
 **AM, USB and LSB are receive only** (the RF chip can only transmit FM): the bottom bar shows `Rx Only`, and the PTT
-shows "Switch to FM or DMR". Their squelch is on the signal strength (0 %: always open); it closes after the signal
-stayed under it for 0.2 s (AM) or 0.5 s (USB, LSB), so the pauses in speech don't cut the audio. In USB and LSB the knob
+shows "Switch to FM or DMR". AM's squelch goes by the noise, as FM's, and its gain follows the signal, so a strong
+station doesn't overdrive it; USB's and LSB's by the signal strength (0 %: always open), closing after the signal stayed
+under it for 0.5 s, so the pauses in speech don't cut the audio. In USB and LSB the knob
 tunes 100 Hz a click; tune to the suppressed carrier (e.g. 144.300 MHz), then a little either way until the voice sounds
 right. The mode is kept with the channel and the VFO; the CPS sees such a channel as analog.
 
@@ -352,8 +353,8 @@ Hold the **PTT** to transmit, release it to stop. The transmit screen (no screen
   frequency, a large timer (with a transmit timeout: the time left and a bar, amber near the end), an 8 segment mic
   level;
 - Repeaters: "Waking repeater" while waking it, "No repeater" when it doesn't answer;
-- When the radio can't transmit (out of band, Rx only channel, timeout, no repeater) the reason stays on the screen
-  until the PTT is released.
+- When the radio can't transmit (out of band, Rx only channel, timeout, no repeater; on M17, YSF and D-STAR, no callsign
+  under General in the CPS) the reason stays on the screen until the PTT is released.
 
 While transmitting:
 
@@ -372,15 +373,20 @@ While transmitting:
 
 - **SK1 + ▲** scans up, **SK1 + ▼** down. In channel mode the zone is scanned (channels with Zone Skip are skipped;
   in All Channels those with All Skip); in the VFO between the scan limits (without limits: the whole band). The
-  status bar shows the scan icon.
-- While scanning: **▲** goes on at once; **◀** reverses; when it has stopped on a signal, **\*** locks that channel /
+  status bar shows the scan icon, and the scan's card takes the transmit frequency's place with what the scan does:
+  yellow "Scanning" with its direction, blue "Paused" (paused with ▲ / ▼), green "Paused N s" (a line under it: the time left) or "Signal, holding",
+  grey "Stopped on signal"; its second line shows the keys for that moment.
+- While scanning: **▲** / **▼** pause it there (blue "Paused"), **▲** / **▼** again go on that way; paused on a signal, **▲** / **▼** go on at once too. The knob goes on to the next one at once, its way. When it has stopped on a signal, **\*** locks that channel /
   frequency out: **short** (a click) until the radio is switched off (nuisance delete, up to 64), **held** (a
   confirmation tone) for good: a channel gets Zone Skip (All Skip in All Channels) in the codeplug, a VFO frequency
   is kept in the radio (up to 32). The scan goes on, and shows how many are locked out. **PTT** stops the scan and
   transmits; **any other key** stops it.
-- The channel or VFO quick menu's **Scan lockout** (On / Off, with ◀ ▶ or the knob) is the current channel or
-  frequency: On locks it out for good (also after a Stop mode scan ended on it), Off puts it back in the scans,
-  however it was locked out.
+- After a Stop mode scan stopped on a signal its card stays: **▲** / **▼** or the knob scan again that way; any other
+  key takes the card away (the channel or VFO screen as usual).
+- The channel or VFO quick menu's **Scan lockout** (Off / Temp / Permanent, with ◀ ▶ or the knob) is the current
+  channel or frequency: Temp locks it out until the radio is switched off (as a short **\***), Permanent for good (as
+  a held **\***; also after a Stop mode scan ended on it), Off puts it back in the scans, however it was locked out. As
+  every row of the quick menu, the menu key (OK) keeps it; the back key (Cancel) puts it back as it was.
 - Main menu → **Scan lockouts** lists all of them, the kind on the right: Temp (until power off), Saved (a VFO
   frequency), Zone skip / All skip (a channel, from the codeplug: also those set in the CPS or the channel details),
   and the P25 talk groups locked out of trunk following (`P25 TG …`, Temp or Saved).
@@ -514,6 +520,11 @@ Version (git commit), fork credit, build time, chip, model, and credits. Use ▲
 <img src="manual/en/last-heard.png" alt="Last heard">
 
 Two lines a call: the caller (callsign and name, or ID), the talk group and timeslot, how long ago on the right.
+A caller whose position is known shows it after the timeslot: the distance and direction from your position, or its
+coordinates. The position comes from the call's GPS Info, or from an LRRP location report (the data packet MOTOTRBO,
+Hytera, AnyTone and TYT radios with GPS send, and OpenDMR's own APRS over DMR) sent to you or to a talk group the
+receive filters take. A report only updates the position of a station already in the list (its talk group and place
+stay); a station not there yet is added. Receive only: location requests are not answered.
 ▲ ▼ move (SK2 + ▲ ▼: first / last); menu key: transmit to that talk group from now on (SK2 + menu key: a private
 call to the caller); **#** held clears the list.
 
@@ -521,7 +532,8 @@ call to the caller); **#** held clears the list.
 
 Main menu → **Messages** (with the number of unread ones): **Inbox**, **Outbox**, **Write message**, **Quick texts**. Each box
 keeps 32 messages; when full, the oldest is replaced. A DMR channel sends DMR messages, an M17 channel M17 messages; other
-modes can't send ("A DMR or M17 channel is needed"), all receive.
+modes can't send ("A DMR or M17 channel is needed"), nor can a channel the PTT may not transmit on ("Messages Rx Only",
+"Messages OUT OF BAND"), which sends no acknowledgement either; all receive.
 
 **Inbox / Outbox**: two lines a message: who (callsign or ID, a talk group as TG) and when (the outbox: its state, Sending /
 Sent / Delivered / Not sent), then the start of the text; unread ones have the envelope icon. ▲ ▼ select, the left key reads.
@@ -556,8 +568,8 @@ outbox shows Delivered), **Hytera** or **DMR** (AnyTone's). Messages in any of t
 <img src="manual/en/radio-info.png" alt="Radio info">
 
 Battery, time, date, location (Maidenhead locator), battery graph, up time. The menu key on time, date or location
-opens its page to type it with the digits (the menu key sets it; on the location page ▲ ▼ choose N / S, SK2 + ▲ ▼
-E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
+opens its page to type it with the digits (the menu key sets it; on the location page ▲ chooses the latitude,
+▼ the longitude, **#** switches it N / S or E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
 
 ### Satellite
 
@@ -654,11 +666,13 @@ for good).
 <img src="manual/en/display-options.png" alt="Display options"> <img src="manual/en/display-options-2.png" alt="Display options 2">
 
 Brightness (day), Nite bright, Min bright (the backlight when "off"); Mode (Auto / Squelch / Manual / Buttons),
-Timeout; Auto night; LEDs; Timezone (an hour a step, a quarter with SK2 held); Time shown in UTC or local time;
+Timeout; Auto night; LEDs; Standby LED (the green LED flashes briefly every 4 s while nothing is
+heard; off by default); Timezone (an hour a step, a quarter with SK2 held); Time shown in UTC or local time;
 Caller's place (the city and state of a DMR caller on the receive screen; the country always shows); Recent callers
 (the last two callers under the talk group line on a DMR or P25 channel, on by default); Hide freq (Off / Dual Watch / All:
 channels shown with their name and the rest of the panel, without the RX / TX frequencies, in dual watch only or on the
-channel screen too; the name takes their room; the VFO still shows its frequency);
+channel screen too; the name takes their room; the VFO still shows its frequency); Style (Colour, or Classic: the
+controls as up to 0.11; today the S meter: one bar from green to yellow, or segments in green; red over S9 in both);
 Theme (the whole look, colours and bands):
 
 | Theme | |

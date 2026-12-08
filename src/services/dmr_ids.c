@@ -45,6 +45,7 @@
 #include "dmr_ids.h"
 #include "dmr_countries.h"
 #include "amateur_callsign.h"
+#include "extra_options.h"
 
 #define FLASH_PART          0x20000 // the CPS's STM32_FLASH_ADDRESS_OFFSET (codeplug.c FLASH_PART_OFFSET)
 #define LOCATION_1          (FLASH_PART + 0x30000)
@@ -117,11 +118,19 @@ static new_header_t ours;
 static bool ours_valid = false;
 static volatile uint32_t revision;
 
+// The offsets come from the header and the tables: a read that does not fit in the database is refused, not made
+// elsewhere in the window. Not inlined: -O2 copies it into each caller
+__attribute__((noinline)) static bool ours_read(uint32_t offset, void *data, uint32_t length)
+{
+    return (offset < ours.size) && (length <= (ours.size - offset)) &&
+           flash_read(ours.base + offset, (uint8_t *)data, length);
+}
+
 static uint32_t ours_u32(uint32_t offset)
 {
     uint32_t value = 0;
 
-    (void)flash_read(ours.base + offset, (uint8_t *)&value, 4); // little endian
+    (void)ours_read(offset, &value, 4); // little endian
     return value;
 }
 
@@ -146,15 +155,16 @@ static bool list_entry_bytes(uint32_t list, uint32_t n, char *out, size_t size, 
     uint32_t at;
     size_t length = 0;
 
-    if (n >= ours_u32(list)) {
+    if ((n >= ours_u32(list)) || !ours_read(list + 4 + (4 * (n / NEW_CHUNK)), &at, 4)) {
         return false;
     }
-    at = list + ours_u32(list + 4 + (4 * (n / NEW_CHUNK)));
+    at += list;
     for (uint32_t i = 0; i <= (n % NEW_CHUNK); i++) {
         uint8_t head[2]; // shared, length
 
-        if (!flash_read(ours.base + at, head, 2) || (head[0] > length) || ((head[0] + head[1]) > NEW_TEXT_MAX) ||
-            !flash_read(ours.base + at + 2, (uint8_t *)&text[head[0]], head[1])) {
+        // an entry that only repeats the start of the one before has no new bytes: flash_read() refuses 0 octets
+        if (!ours_read(at, head, 2) || (head[0] > length) || ((head[0] + head[1]) > NEW_TEXT_MAX) ||
+            ((head[1] > 0) && !ours_read(at + 2, &text[head[0]], head[1]))) {
             return false;
         }
         length = head[0] + head[1];
@@ -182,7 +192,7 @@ static uint8_t ours_country(uint32_t id)
     uint8_t country = 0xFF;
 
     if (id < NEW_IDS) {
-        (void)flash_read(ours.base + ours.prefix + (id / 10000), &country, 1);
+        (void)ours_read(ours.prefix + (id / 10000), &country, 1);
     }
     return (country < ours.countries) ? country : 0xFF;
 }
@@ -210,8 +220,10 @@ static uint32_t get_bits(bit_reader_t *r, int width)
             return 0;
         }
         if ((byte < r->buffer_at) || (byte >= (r->buffer_at + sizeof(r->buffer)))) {
+            uint32_t left = (NEW_BLOCK - 4) - byte; // the last refill stops at the block's end
+
             r->buffer_at = byte;
-            if (!flash_read(r->address + byte, r->buffer, sizeof(r->buffer))) {
+            if (!flash_read(r->address + byte, r->buffer, (left < sizeof(r->buffer)) ? left : sizeof(r->buffer))) {
                 r->failed = true;
                 return 0;
             }
@@ -284,7 +296,7 @@ static bool ours_info(uint32_t id, dmr_ids_info_t *info)
         }
     }
     block = low;
-    if (!flash_read(ours.base + (block * NEW_BLOCK), head, sizeof(head)) || (head[0] != NEW_BLOCK_MARK)) {
+    if (!ours_read(block * NEW_BLOCK, head, sizeof(head)) || (head[0] != NEW_BLOCK_MARK)) {
         return false;
     }
     r.address = ours.base + (block * NEW_BLOCK) + 4;
@@ -705,4 +717,16 @@ bool dmr_ids_talker_alias_first(void)
 {
     return (settings.contact_display_priority == PRIO_TA_CC_DB) ||
            (settings.contact_display_priority == PRIO_TA_DB_CC);
+}
+
+bool dmr_ids_lookup_for(uint8_t mode)
+{
+    switch (mode) {
+        case CODEPLUG_MODE_DMR:
+            return true;
+        case CODEPLUG_MODE_P25:
+            return !extra_option(EXTRA_OPTION_NO_P25_ID_LOOKUP);
+        default:
+            return false;
+    }
 }

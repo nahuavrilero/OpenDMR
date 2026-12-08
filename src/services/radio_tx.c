@@ -120,6 +120,7 @@ void transmit_on(void)
     bool wide = is_wide();
     uint32_t tx = rs.channel.tx_freq;
 
+    aprs_rx_stop(); // its recording holds the modem's work mode, which the FM transmission changes
     squelch_close();
     rx_beep_cancel();
     leds_red(true);
@@ -127,6 +128,7 @@ void transmit_on(void)
     trx_set_frequency(tx, wide);
     lna(false, 0);
     trx_transmit_prepare();
+    trx_fm_tx_cal(factory_cal_fm_deviation(tx));
     trx_set_mic_gain(settings.mic_gain_fm); // the FM mic goes to the FD6818 (the codec gain is the DMR one)
     modem_fm_transmit(wide, settings.mic_gain_fm);
     gpio_output(PIN_MIC_MUT, true); // the mic to the FD6818 (low: to the modem, DMR)
@@ -145,6 +147,7 @@ void transmit_off(void)
     leds_red(false);
     rs.is_transmitting = false;
     receive_on();
+    aprs_rx_update();
     post_signal();
 }
 
@@ -476,6 +479,14 @@ radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
     }
     if (!codeplug_frequency_can_transmit(c->tx_freq) || !in_band_limits(c->tx_freq)) {
         return RADIO_TX_OUT_OF_BAND;
+    }
+    if ((c->mode == CODEPLUG_MODE_M17) || (c->mode == CODEPLUG_MODE_YSF) || (c->mode == CODEPLUG_MODE_DSTAR)) {
+        char name[9];
+
+        codeplug_get_radio_name(name);
+        if (!codeplug_name_is_callsign(name)) {
+            return RADIO_TX_NO_CALLSIGN;
+        }
     }
     return RADIO_TX_OK;
 }
