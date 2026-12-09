@@ -259,6 +259,8 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   on a VFO it is kept.
 - **Transmit**: V/D mode 2 (DN on Yaesu radios), always to ALL, from the callsign in the CPS's General settings. A call
   received shows the caller's callsign in large letters (joining a call late: the callsign after about half a second).
+  When a matching callsign is present in an OpenDMR ID database built with `--callsign-index`, the card also shows
+  the caller's name, city/state and country; Display options → Caller's place hides city/state.
 - **Receive**: DN (V/D mode 2) and V/D mode 1 are played. VW (full rate voice, IMBE) is shown but not played (`VW` on
   the status bar).
 - Received by software demodulation as P25; transmitted with our own AMBE+2 encoder at YSF's +-2.7 kHz deviation. Tested
@@ -830,12 +832,16 @@ and pyserial:
 
 ```
 py tools\ids\id_db.py build                  (downloads RadioID's list and packs it: ids.bin)
+py tools\ids\id_db.py build --callsign-index --countries "Canada,United States" (instead: add YSF lookup for selected countries)
 py tools\ids\id_db.py write COM6             (the radio on, the cable in)
 ```
 
-`build --countries "Canada,United States"` keeps only those countries (smaller, written faster). The first write takes
-about 3 minutes (the cable goes up to 750 000 baud; `--baud 250000` or so for a cable that isn't reliable); writing a newer list again only sends the parts that changed.
-While it is there it is used instead of the CPS's database; RadioID's list has no surnames.
+`build --countries "Canada,United States"` keeps only those countries (smaller, written faster). The optional
+`--callsign-index` enables YSF caller lookup by callsign; the full list may exceed the 4 MB database area, so use
+`--countries` to keep the countries you need. Without the index, DMR ID lookup still works but YSF caller details do
+not. The first write takes about 3 minutes (the cable goes up to 750 000 baud; `--baud 250000` or so for a cable that
+isn't reliable); writing a newer list again only sends the parts that changed. While it is there it is used instead of
+the CPS's database; RadioID's list has no surnames.
 
 ### DMR hotspot (MMDVM)
 

@@ -80,21 +80,22 @@ static struct {
 #define NEW_BLOCK      4096
 #define NEW_BLOCK_MARK 0xD1
 #define NEW_CHUNK      16 // a list's entries from each 16th
-#define NEW_IDS        10000000
-#define NEW_TEXT_MAX   80 // an entry of a list: 2 + 60 bytes from the tool
+#define NEW_IDS                 10000000
+#define NEW_TEXT_MAX            80 // an entry of a list: 2 + 60 bytes from the tool
+#define NEW_CALLSIGN_INDEX_BITS  20
 
 enum { FIELD_DELTA = 0, FIELD_CALL, FIELD_NAME, FIELD_PLACE, FIELD_OTHER, FIELDS };
 
 typedef struct {
     char magic[4];
     uint8_t version;
-    uint8_t reserved[3];
+    uint8_t reserved[3]; // version 2: callsign index width in bits, then zero
     uint32_t records;
     uint32_t blocks;
     uint32_t countries;
     uint32_t base;
     uint32_t size;
-    uint32_t reserved2;
+    uint32_t reserved2;     // version 2: block record starts, then packed callsign-sorted record ordinals
     uint32_t index;         // from the base, as all the offsets
     uint32_t prefix;        // 1000 bytes
     uint32_t country_names; // list
@@ -129,12 +130,26 @@ static uint32_t ours_u32(uint32_t offset)
 static void ours_init(void)
 {
     ours_valid = flash_read(NEW_HEADER, (uint8_t *)&ours, sizeof(ours)) && (memcmp(ours.magic, "ODID", 4) == 0) &&
-                 (ours.version == 1) && (ours.records > 0) && (ours.blocks > 0) && (ours.countries < 255) &&
-                 (ours.base + ours.size == NEW_HEADER) && (ours.size <= NEW_HEADER) &&
+                 ((ours.version == 1) || (ours.version == 2)) && (ours.records > 0) && (ours.blocks > 0) &&
+                 (ours.countries < 255) && (ours.base + ours.size == NEW_HEADER) && (ours.size <= NEW_HEADER) &&
                  (ours.blocks <= (ours.size / NEW_BLOCK)); // whole blocks inside, and the index search can't wrap
     for (int f = 0; ours_valid && (f < FIELDS); f++) {
         for (int c = 0; c < 4; c++) {
             ours_valid = ours_valid && (ours.classes[f][c] <= 24);
+        }
+    }
+    if (ours_valid && (ours.version == 2)) {
+        uint32_t bits = ours.reserved[0];
+
+        if ((bits == 0) || (bits > NEW_CALLSIGN_INDEX_BITS) || (ours.reserved[1] != 0) ||
+            (ours.reserved[2] != 0) || (ours.records > (1U << bits))) {
+            ours_valid = false;
+        } else {
+            uint32_t bytes = ((ours.records * bits) + 7) / 8;
+            uint32_t starts = (ours.blocks + 1) * 4;
+
+            ours_valid = (ours.reserved2 <= ours.size) && (starts <= (ours.size - ours.reserved2)) &&
+                         (bytes <= (ours.size - ours.reserved2 - starts));
         }
     }
 }
@@ -377,6 +392,124 @@ static bool ours_info(uint32_t id, dmr_ids_info_t *info)
     return true;
 }
 
+/*
+ * Return one call sign and DMR ID by record ordinal. Version 2's packed index stores these ordinals in
+ * call-sign order; the block-start table makes each ordinal addressable without scanning earlier blocks.
+ */
+static bool ours_call_at_ordinal(uint32_t ordinal, char *callsign, size_t size, uint32_t *id)
+{
+    uint32_t low = 0;
+    uint32_t high = ours.blocks;
+    uint32_t block;
+    uint32_t first;
+    uint32_t next;
+    uint32_t target;
+    uint8_t head[4];
+    bit_reader_t r = {.buffer_at = 0xFFFFFFFF};
+    uint32_t current;
+    uint32_t call_id = 0;
+    uint32_t call_prefix = 0;
+    char call_text[16] = "";
+    char ignored[1];
+
+    if ((ours.version != 2) || (ordinal >= ours.records) || (size == 0)) {
+        return false;
+    }
+    while ((low + 1) < high) {
+        uint32_t middle = (low + high) / 2;
+        uint32_t start = ours_u32(ours.reserved2 + (4 * middle));
+
+        if (start <= ordinal) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    block = low;
+    first = ours_u32(ours.reserved2 + (4 * block));
+    target = ordinal - first;
+    if (!ours_read(block * NEW_BLOCK, head, sizeof(head)) || (head[0] != NEW_BLOCK_MARK) ||
+        !ours_read(ours.reserved2 + (4 * (block + 1)), &next, 4) || (next <= first) ||
+        (ordinal >= next) || (target >= (uint32_t)(head[2] | (head[3] << 8))) ||
+        ((next - first) != (uint32_t)(head[2] | (head[3] << 8)))) {
+        return false;
+    }
+    r.address = ours.base + (block * NEW_BLOCK) + 4;
+    current = ours_u32(ours.index + (4 * block));
+
+    for (uint32_t n = 0; n <= target; n++) {
+        uint32_t symbol;
+
+        if (n > 0) {
+            current += get_number(&r, FIELD_DELTA);
+        }
+        symbol = get_number(&r, FIELD_CALL);
+        if (symbol == 1) {
+            get_text(&r, call_text, sizeof(call_text));
+            call_prefix = 0;
+        } else if (symbol >= 2) {
+            uint32_t length = get_bits(&r, 3);
+            uint32_t value = get_bits(&r, (length < 5) ? SUFFIX_BITS[length] : 0);
+
+            call_id = current;
+            call_prefix = symbol - 1;
+            call_text[(length < 5) ? length : 0] = '\0';
+            for (int i = (int)length - 1; (i >= 0) && (length < 5); i--) {
+                call_text[i] = (char)('A' + (value % 26));
+                value /= 26;
+            }
+        }
+
+        if (get_number(&r, FIELD_NAME) == 0) {
+            get_text(&r, ignored, sizeof(ignored));
+        }
+        symbol = get_number(&r, FIELD_PLACE);
+        if (symbol == 1) {
+            (void)get_number(&r, FIELD_OTHER);
+        }
+        if (r.failed) {
+            return false;
+        }
+    }
+
+    if (call_prefix > 0) {
+        char prefix[sizeof(call_text)];
+        uint8_t country = ours_country(call_id);
+
+        if ((country == 0xFF) ||
+            !list_entry(ours_u32(ours.directory + (12 * country)), call_prefix - 1, prefix, sizeof(prefix))) {
+            return false;
+        }
+        snprintf(callsign, size, "%s%s", prefix, call_text);
+    } else {
+        snprintf(callsign, size, "%s", call_text);
+    }
+    if (id) {
+        *id = current;
+    }
+    return true;
+}
+
+static bool ours_call_index_value(uint32_t entry, uint32_t *ordinal)
+{
+    uint32_t bits = ours.reserved[0];
+    uint32_t bit = entry * bits;
+    uint32_t shift = bit % 8;
+    uint32_t offset = ours.reserved2 + (4 * (ours.blocks + 1)) + (bit / 8);
+    uint32_t count = (shift + bits + 7) / 8;
+    uint32_t value = 0;
+    uint8_t raw[4] = {0};
+
+    if ((entry >= ours.records) || (count > sizeof(raw)) || !ours_read(offset, raw, count)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        value = (value << 8) | raw[i];
+    }
+    *ordinal = (value >> (count * 8 - shift - bits)) & ((1U << bits) - 1);
+    return true;
+}
+
 static bool read_record(uint32_t offset, void *data, uint32_t length)
 {
     uint32_t address = (offset >= db.area_1_size) ? (db.location_2 + (offset - db.area_1_size))
@@ -443,6 +576,64 @@ bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info)
         return false;
     }
     if (ours_info(id, info) || ((person(id) != id) && ours_info(person(id), info))) {
+        return true;
+    }
+    memset(info, 0, sizeof(*info));
+    return false;
+}
+
+bool dmr_ids_info_by_callsign(const char *callsign, dmr_ids_info_t *info)
+{
+    char target[16];
+    char found[16];
+    size_t first = 0;
+    size_t length;
+    uint32_t low = 0;
+    uint32_t high;
+    uint32_t ordinal;
+    uint32_t id;
+
+    memset(info, 0, sizeof(*info));
+    if (!ours_valid || (ours.version != 2) || !callsign) {
+        return false;
+    }
+
+    length = strlen(callsign);
+    while ((first < length) && (callsign[first] == ' ')) {
+        first++;
+    }
+    while ((length > first) && (callsign[length - 1] == ' ')) {
+        length--;
+    }
+    if ((length == first) || ((length - first) >= sizeof(target))) {
+        return false;
+    }
+    for (size_t i = first; i < length; i++) {
+        char c = callsign[i];
+
+        target[i - first] = ((c >= 'a') && (c <= 'z')) ? (char)(c - ('a' - 'A')) : c;
+    }
+    target[length - first] = '\0';
+
+    high = ours.records;
+    while (low < high) {
+        uint32_t middle = (low + high) / 2;
+
+        if (!ours_call_index_value(middle, &ordinal) ||
+            !ours_call_at_ordinal(ordinal, found, sizeof(found), NULL)) {
+            return false;
+        }
+        if (strcmp(found, target) < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if ((low >= ours.records) || !ours_call_index_value(low, &ordinal) ||
+        !ours_call_at_ordinal(ordinal, found, sizeof(found), &id) || (strcmp(found, target) != 0)) {
+        return false;
+    }
+    if (ours_info(id, info)) {
         return true;
     }
     memset(info, 0, sizeof(*info));

@@ -2,7 +2,7 @@
 """The DMR ID database with the callers' places (src/services/dmr_ids.c): built from RadioID's user list, written over
 the programming cable.
 
-  py tools/ids/id_db.py build [--csv user.csv] [--countries "Canada,United States"] [-o ids.bin]
+  py tools/ids/id_db.py build [--csv user.csv] [--countries "Canada,United States"] [--callsign-index] [-o ids.bin]
   py tools/ids/id_db.py check [ids.bin] [--csv user.csv]
   py tools/ids/id_db.py write COM6 [ids.bin] [--baud auto|375000]
   py tools/ids/id_db.py countries [--csv user.csv]
@@ -19,6 +19,8 @@ sector (HEADER_AT), the rest below it from its base (a 4 KB boundary). Little en
   header: "ODID", version, 3 reserved, records, blocks, countries, base, size (from base to the header), then the
           offsets from the base of: the block index, the blocks, the prefix map, the country names, the country
           directory, the names, the places of other countries; then the field classes (5 x 4 widths)
+  version 2: reserved[0] is the packed callsign-index width; reserved2 points to block record starts (u32) followed by
+             record ordinals sorted by callsign, packed most significant bit first
   block index: the first ID of each block (u32)
   block (4 KB): 0xD1, 0, record count (u16), then the records, bit packed (most significant bit first)
   prefix map: 1000 bytes, the country of each ID's first 3 digits (0xFF: none)
@@ -64,6 +66,7 @@ UART_CLOCK = 84000000 // 16      # the radio's UART: baud = UART_CLOCK / divisor
 SPEED_DIVISORS = (7, 14, 21)     # 750000, 375000, 250000 baud (12 MHz / n for the CH340 too)
 CHUNK = 16
 SUFFIX_BITS = [0, 5, 10, 15, 19]
+CALLSIGN_INDEX_MAX_BITS = 20
 FIELDS = ('delta', 'call', 'name', 'place', 'other')
 CALL = re.compile(r'^([A-Z0-9]*[0-9])([A-Z]{0,4})$')
 
@@ -189,7 +192,7 @@ def string_list(entries):
     return head + b''.join(struct.pack('<I', start + o) for o in offsets) + bytes(body)
 
 
-def build(rows):
+def build(rows, callsign_index=False):
     # countries: by number of records; a prefix's country: the one most of its IDs have
     by_country = collections.Counter(x[5] for x in rows)
     countries = [c for c, _ in by_country.most_common()]
@@ -286,10 +289,11 @@ def build(rows):
         if f['place'] == 1:
             put_number(b, classes['other'], f['other'])
 
-    blocks, index = [], []
+    blocks, index, block_starts = [], [], []
     i = 0
     while i < len(rows):
         b, prev, first = Bits(), None, i
+        block_starts.append(first)
         while i < len(rows):
             trial = b.copy()
             put_record(trial, rows[i], prev)
@@ -299,6 +303,7 @@ def build(rows):
         data = bytes([0xD1, 0]) + struct.pack('<H', i - first) + b.bytes()
         blocks.append(data + b'\xff' * (BLOCK - len(data)))
         index.append(rows[first][0])
+    block_starts.append(len(rows))
 
     # the tables after the blocks
     tables = bytearray()
@@ -323,15 +328,31 @@ def build(rows):
     off_names = add(string_list([n.encode() for n in names]))
     off_other = add(b''.join(struct.pack('<I', (number[o[0]] << 24) | place_no[o[0]][(o[1], o[2])])
                              for o in other_list))
+    call_index_bits = 0
+    off_call_index = 0
+    if callsign_index:
+        if len(rows) > (1 << CALLSIGN_INDEX_MAX_BITS):
+            sys.exit('too many records for the callsign index')
+        call_index_bits = max(1, (len(rows) - 1).bit_length())
+        ordinals = sorted(range(len(rows)), key=lambda n: (rows[n][1], n))
+        packed = Bits()
+        for ordinal in ordinals:
+            packed.put(ordinal, call_index_bits)
+        block_starts_bytes = b''.join(struct.pack('<I', n) for n in block_starts)
+        off_call_index = add(block_starts_bytes + packed.bytes())
+
     body = b''.join(blocks) + bytes(tables)
     body += b'\xff' * ((-len(body)) % SECTOR)
     if len(body) > MAX_SIZE:
-        sys.exit('%.2f MB: more than the %d MB the database may take (--countries)' % (len(body) / 1e6,
-                                                                                      MAX_SIZE >> 20))
+        sys.exit('%.2f MB: more than the %d MB the database may take (--countries, or omit --callsign-index)' %
+                 (len(body) / 1e6, MAX_SIZE >> 20))
     base = HEADER_AT - len(body)
-    header = b'ODID' + bytes([1, 0, 0, 0]) + struct.pack('<IIIII', len(rows), len(blocks), len(countries), base,
-                                                         len(body))
-    header += struct.pack('<IIIIIII', 0, off_index, off_prefix, off_countries, off_directory, off_names, off_other)
+    version = 2 if callsign_index else 1
+    reserved = bytes([call_index_bits, 0, 0]) if callsign_index else bytes(3)
+    header = b'ODID' + bytes([version]) + reserved + struct.pack('<IIIII', len(rows), len(blocks), len(countries), base,
+                                                                 len(body))
+    header += struct.pack('<IIIIIII', off_call_index, off_index, off_prefix, off_countries, off_directory, off_names,
+                          off_other)
     header += bytes(w for k in FIELDS for w in classes[k])
     header += struct.pack('<I', zlib.crc32(body))
     header += b'\xff' * (SECTOR - len(header))
@@ -553,6 +574,7 @@ def main():
     b = sub.add_parser('build', help='download and pack the list')
     b.add_argument('--csv', help="RadioID's user.csv (default: download it)")
     b.add_argument('--countries', help='only these, comma separated, as RadioID names them')
+    b.add_argument('--callsign-index', action='store_true', help='index callsigns for YSF caller details')
     b.add_argument('-o', '--output', default='ids.bin')
     c = sub.add_parser('check', help='read every record of a packed database back, as the firmware does')
     c.add_argument('file', nargs='?', default='ids.bin')
@@ -572,7 +594,7 @@ def main():
         rows = load(args.csv, args.countries)
         if not rows:
             sys.exit('no records')
-        base, body, header, stats = build(rows)
+        base, body, header, stats = build(rows, args.callsign_index)
         with open(args.output, 'wb') as f:
             f.write(header + body)
         print('%d records, %d countries: %.2f MB (records %.2f MB, tables %.2f MB) at 0x%06X - 0x%06X of the window'

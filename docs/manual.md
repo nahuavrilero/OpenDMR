@@ -217,7 +217,8 @@ CAN 在这一行的右边（如 `CAN 0`）。
   DTMF 发给热点/中继（约 4 秒），由热点的网关切换 Wires-X 房间，**本机 DG-ID 不变**。单次 # 仍是改 DG-ID，长按
   仍是反向中继；未输入满 5 位不会发射。
 - **发射**：V/D 模式 2（八重洲电台上叫 DN），目标固定为 ALL，源呼号是 CPS「常规」里的呼号。收到呼叫时大字显示对方呼号
-  （中途加入时，约半秒后收到呼号）。
+  （中途加入时，约半秒后收到呼号）。如果电台写入的 OpenDMR ID 数据库包含该呼号，且构建时启用了
+  `--callsign-index`，卡片还会显示对方的名字、城市、州/省和国家；「显示设置 → 对方地址」可隐藏城市和州/省。
 - **接收**：DN（V/D 模式 2）和 V/D 模式 1 放音。VW（全速率语音，IMBE）只显示呼叫、不放音（状态栏显示 `VW`）。
 - 收：和 P25 一样用软件解调；发：我们自己的 AMBE+2 编码，频偏按 YSF 的 ±2.7 kHz。已经和 MMDVM 热点互通实测
   （热点收我们的发射误码率 0.1 – 0.2 %），也用八重洲 FTM-400D 的真实录音测过接收。
@@ -646,10 +647,13 @@ OpenDMR 还能读自己格式的数据库，每条有呼号、名字、城市、
 
 ```
 py tools\ids\id_db.py build                  （下载 RadioID 名单并打包成 ids.bin）
+py tools\ids\id_db.py build --callsign-index --countries "Canada,United States" （改用此命令即可加入指定国家的 YSF 呼号查询）
 py tools\ids\id_db.py write COM6             （电台开机，插好编程线）
 ```
 
-`build --countries "Canada,United States"` 只保留这些国家（更小，写得更快）。第一次写入约 3 分钟（编程线最高 750 000 波特率；数据线不稳定时加 `--baud 250000` 之类指定速率）；以后写新名单只发送变化的部分。有这个数据库时就不用 CPS 写的那个；RadioID 的名单里没有姓。
+`build --countries "Canada,United States"` 只保留这些国家（更小，写得更快）。可选的 `--callsign-index` 用于 YSF 按呼号查询主叫；
+完整名单加索引可能超过 4 MB 数据区，超出时用 `--countries` 只保留需要的国家。不加索引仍可按 DMR ID 查询，但 YSF 不显示主叫资料。
+第一次写入约 3 分钟（编程线最高 750 000 波特率；数据线不稳定时加 `--baud 250000` 之类指定速率）；以后写新名单只发送变化的部分。有这个数据库时就不用 CPS 写的那个；RadioID 的名单里没有姓。
 
 ### DMR 热点（MMDVM）
 

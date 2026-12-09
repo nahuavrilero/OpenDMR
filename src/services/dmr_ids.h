@@ -50,7 +50,8 @@ typedef struct {
     char country[64];
 } dmr_ids_info_t;
 
-bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info);           // false: not in it (or no database of ours)
+bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info); // false: not in it (or no database of ours)
+bool dmr_ids_info_by_callsign(const char *callsign, dmr_ids_info_t *info); // needs a version 2 database
 bool dmr_ids_country(uint32_t id, char *country, size_t size); // from the ID's first digits, in the database or not
 
 // The text of a caller: its private call contact or its database entry, in the order of the settings; "" when none

@@ -185,10 +185,11 @@ segments.
 - Every line has a fixed place, empty when not known: nothing moves when the position comes mid-call;
 - Under the card: the chips (talk group, the call's time ...) → compact S meter; bottom bar as when idle, DMR's slot
   and colour code staying on its right (not moved to the status bar);
-- The callsign-only modes (M17, YSF, D-STAR): a shorter card, the callsign, the hairline and the frequencies;
-- Names and places come from the radio's ID database (written by `tools/ids/id_db.py`, an OpenGD77 database as
-  fallback); city and state can be switched off in Display options (Caller's place), the country always shows
-  (from the ID's first three digits when there is no database).
+- M17 and D-STAR use a short callsign card. YSF uses the full caller card when its callsign matches a version 2
+  OpenDMR ID database built with `tools/ids/id_db.py build --callsign-index`; it shows the name, city/state and country.
+- DMR names and places come from the radio's ID database (written by `tools/ids/id_db.py`, an OpenGD77 database as
+  fallback); city and state can be switched off in Display options (Caller's place), and country comes from the ID's
+  first three digits when there is no database match. The same place option hides city/state on the YSF caller card.
 
 ### 5.4 Transmit
 

@@ -55,10 +55,10 @@
 
 // Fixed lines, whatever is known (the position comes a second or two into a call: nothing moves when it does). The
 // card style (widgets.h): the caller on a plain card (no colour edge), the chips under it (the talk group, the
-// call's time, the NAC or RAN); the frequencies at the card's foot; the caller's position beside the country
+// call's time, the NAC or RAN); the frequencies at the card's foot; DMR location beside the country
 #define CARD_Y       60
 #define CARD_H       154 // the callsign, the three lines (name, place, country), the frequencies at its foot
-#define CARD_H_SHORT 96  // a mode with callsigns only (M17, YSF, D-STAR): the callsign, the frequencies
+#define CARD_H_SHORT 96  // a callsign mode without matched caller information: callsign and frequencies
 #define IN_X         (WIDGET_SAFE + 10) // as the channel screen's name card
 #define CALLSIGN_Y   (CARD_Y - 2) // roboto44_bold's line top: its capitals' ink from row 8 of the card
 #define CHIPS_GAP    8            // under the card
@@ -371,13 +371,20 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
 // a call of a mode with callsigns (M17, YSF, D-STAR): src ("" not known yet: the mode's name shown dimmed), to,
 // status_item on the status bar (or NULL), to_right right of the destination (or NULL)
 static void draw_callsign_call(const char *mode, const char *src, const char *to, const char *status_item,
-                               const char *to_right, const char *channel_name, const char *power)
+                               const char *to_right, const char *channel_name, const char *power,
+                               const dmr_ids_info_t *caller_info)
 {
     const font_t *call_font; // callsign_font()
     bars_status_t status = {.state = BARS_RECEIVING};
     s_meter_data_t meter = {.active = true, .open = true, .compact = true};
     bars_mode_t bottom = {.mode = mode, .item1 = power, .item2 = "12.5K"};
     const char *callsign = src[0] ? src : mode;
+    bool show_details = caller_info && (caller_info->name[0] || caller_info->city[0] || caller_info->state[0] ||
+                                        caller_info->country[0]);
+    int32_t card_height = show_details ? CARD_H : CARD_H_SHORT;
+    int32_t in_width = FB_WIDTH - WIDGET_SAFE - 8 - IN_X;
+    char place[96];
+    const char *details[DETAILS];
 
     s_meter_set_signal(&meter, frame_signal_dbm());
     status.item1 = status_item;
@@ -385,36 +392,60 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
     bars_draw_status(&status);
 
     header_line_draw(HEADER_LINE_Y, channel_name, NULL);
-    card_draw(CARD_Y, CARD_Y + CARD_H_SHORT, CARD_RADIUS, false, 0);
-    draw_frequencies(CARD_Y + CARD_H_SHORT);
-    call_font = callsign_font(callsign, FB_WIDTH - WIDGET_SAFE - 8 - IN_X);
+    card_draw(CARD_Y, CARD_Y + card_height, CARD_RADIUS, false, 0);
+    draw_frequencies(CARD_Y + card_height);
+    call_font = callsign_font(callsign, in_width);
     draw_text(IN_X, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), callsign, call_font, FONT_ALIGN_LEFT,
               src[0] ? THEME_COLOUR_TEXT : THEME_COLOUR_TEXT_LABEL);
 
+    if (show_details) {
+        place[0] = '\0';
+        if (!extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (caller_info->city[0] || caller_info->state[0])) {
+            snprintf(place, sizeof(place), "%.47s%s%.45s", caller_info->city,
+                     ((caller_info->city[0] && caller_info->state[0]) ? ", " : ""), caller_info->state);
+        }
+        details[DETAIL_NAME] = caller_info->name;
+        details[DETAIL_PLACE] = place;
+        details[DETAIL_COUNTRY] = caller_info->country;
+        for (int i = 0; i < DETAILS; i++) {
+            if (details[i][0]) {
+                draw_text_fitted(IN_X, DETAIL_Y[i], details[i], DETAIL_FONTS[i], in_width, DETAIL_COLOURS[i]);
+            }
+        }
+    }
+
     // The chips: to whom, the call's time, the DG-ID or the repeater (to_right)
-    chips_t chips = {.x = WIDGET_SAFE, .y = CARD_Y + CARD_H_SHORT + CHIPS_GAP};
+    chips_t chips = {.x = WIDGET_SAFE, .y = CARD_Y + card_height + CHIPS_GAP};
     chip_add(&chips, ICONS_TALKGROUP, to, THEME_COLOUR_RX, true);
     chip_add_time(&chips);
     chip_add(&chips, ICONS_COUNT, to_right, THEME_COLOUR_TEXT_DIM, false);
     s_meter_draw(S_METER_Y, &meter);
     bars_draw_mode(&bottom);
 }
-
 void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const char *power)
 {
     const char *to = (strcmp(call->dst, "ALL") == 0) ? text(TEXT_ALL_CALL) : call->dst;
 
-    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, channel_name, power);
+    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, channel_name, power, NULL);
 }
 
 void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power)
 {
     // ten '*' (or not known yet): a group / CQ call
     const char *to = (!call->dst[0] || (call->dst[0] == '*')) ? text(TEXT_ALL_CALL) : call->dst;
+    static char last_callsign[16];
+    static dmr_ids_info_t caller_info;
+    static bool caller_info_found = false;
     char dgid[12];
 
+    if (strcmp(last_callsign, call->src) != 0) {
+        snprintf(last_callsign, sizeof(last_callsign), "%s", call->src);
+        memset(&caller_info, 0, sizeof(caller_info));
+        caller_info_found = call->src[0] && dmr_ids_info_by_callsign(call->src, &caller_info);
+    }
     snprintf(dgid, sizeof(dgid), "DG-ID %u", (unsigned)call->dgid);
-    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, channel_name, power);
+    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, channel_name, power,
+                       caller_info_found ? &caller_info : NULL);
 }
 
 void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, const char *power)
@@ -428,7 +459,7 @@ void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, co
     } else {
         snprintf(src, sizeof(src), "%s", call->my1);
     }
-    draw_callsign_call("D-STAR", src, to, NULL, rpt, call->msg[0] ? call->msg : channel_name, power);
+    draw_callsign_call("D-STAR", src, to, NULL, rpt, call->msg[0] ? call->msg : channel_name, power, NULL);
 }
 
 void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, const char *power)
