@@ -7,7 +7,7 @@ there is no `apps.js` or web-server `main` file.
 
 - `src/app/main.c` is the radio application's main entry point and task setup.
 - `src/app/qso_panel.c` draws receive caller cards for DMR and callsign based modes, including YSF.
-- `src/app/extra_options.c` and the related settings code provide user-facing display options such as hiding caller
+- `src/services/extra_options.c` and the related settings code provide user-facing display options such as hiding caller
   place details.
 
 ## Caller identity data
