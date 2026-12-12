@@ -79,7 +79,8 @@ on the selected path. On a digital channel a bubble says "FM, AM, SSB only".
 contact picked go back to the channel's own after another channel, the VFO, the channel details or power off; nothing
 is written into the codeplug. To change a channel for good, use the channel details (SK2 + menu key). The timeslot is
 the channel's: its own contact doesn't change it; a contact picked for now (contacts, # entry, call back, stepping
-through the TG list) brings its own timeslot. On a VFO, what the keys change is kept.
+through the TG list) brings its own timeslot. On a VFO, what the keys change is kept; a contact, TG list or timeslot
+changed in its channel details is used from then on, over a talk group picked or a timeslot set with the keys.
 
 Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quick key (see [12](#12-lock-quick-keys-key-settings)).
 
