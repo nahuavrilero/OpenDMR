@@ -51,6 +51,7 @@
 #include "position.h"
 #include "extra_options.h"
 #include "systime.h"
+#include "hotspot.h"
 #include "vfo_screen.h"
 #include "qso_panel.h"
 
@@ -369,7 +370,7 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
          dmr_ids_lookup_for(CODEPLUG_MODE_P25));
 }
 
-void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_t width)
+static const dmr_ids_info_t *ysf_caller_info(const char *source)
 {
     static char cached_call[AMATEUR_CALLSIGN_SIZE];
     static uint32_t cached_revision;
@@ -377,7 +378,7 @@ void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_
     char callsign[AMATEUR_CALLSIGN_SIZE];
 
     if (!amateur_callsign_normalize(source, callsign)) {
-        return;
+        return NULL;
     }
     const uint32_t revision = dmr_ids_revision();
     if ((cached_revision != revision) || strcmp(cached_call, callsign)) {
@@ -391,19 +392,66 @@ void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_
             }
         }
     }
+    return &caller;
+}
 
-    char place[96] = "";
-    if (!extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (caller.city[0] || caller.state[0])) {
-        snprintf(place, sizeof(place), "%.47s%s%.45s", caller.city,
-                 (caller.city[0] && caller.state[0]) ? ", " : "", caller.state);
+static void ysf_caller_details(const dmr_ids_info_t *caller, char *place, size_t place_size, char *location,
+                               size_t location_size)
+{
+    place[0] = '\0';
+    location[0] = '\0';
+    if (!caller)
+        return;
+    if (!extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (caller->city[0] || caller->state[0])) {
+        snprintf(place, place_size, "%.47s%s%.45s", caller->city,
+                 (caller->city[0] && caller->state[0]) ? ", " : "", caller->state);
     }
-    const char *details[] = {caller.name, place, caller.country};
+    if (place[0] && caller->country[0])
+        snprintf(location, location_size, "%.82s · %.40s", place, caller->country);
+    else if (place[0])
+        snprintf(location, location_size, "%s", place);
+    else if (caller->country[0])
+        snprintf(location, location_size, "%s", caller->country);
+}
+
+void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_t width)
+{
+    const dmr_ids_info_t *caller = ysf_caller_info(source);
+    char place[96];
+    char location[128];
+    ysf_caller_details(caller, place, sizeof(place), location, sizeof(location));
+
+    const char *details[] = {caller ? caller->name : "", place, caller ? caller->country : ""};
     const int32_t lines[] = {0, 25, 45};
     const font_t *fonts[] = {&font_roboto20, &font_roboto17, &font_roboto17};
     for (unsigned i = 0; i < DETAILS; i++) {
         if (details[i][0]) {
             draw_text_fitted(x, y + lines[i], details[i], fonts[i], width, DETAIL_COLOURS[i]);
         }
+    }
+}
+
+void qso_panel_draw_ysf_hotspot_details(const char *source, const char *room, int32_t x, int32_t y, int32_t width)
+{
+    const dmr_ids_info_t *caller = ysf_caller_info(source);
+    char place[96];
+    char location[128];
+    char room_line[32];
+    ysf_caller_details(caller, place, sizeof(place), location, sizeof(location));
+
+    // The hotspot screen has 56 px between the frequency card and the bottom bar.
+    // Put the saved name and compact location there only when available, then the room.
+    if (caller && caller->name[0]) {
+        draw_text_fitted(x, y, caller->name, &font_roboto14, width, THEME_COLOUR_TEXT);
+        y += font_roboto14.line_height;
+    }
+    if (location[0]) {
+        draw_text_fitted(x, y, location, &font_roboto14, width, THEME_COLOUR_TEXT_LABEL);
+        y += font_roboto14.line_height;
+    }
+    if (room && room[0]) {
+        snprintf(room_line, sizeof(room_line), "Sala: %.24s", room);
+        draw_text_fitted(x, y, room_line, &font_roboto17_bold, width, THEME_COLOUR_PANEL_LABEL);
     }
 }
 
@@ -422,6 +470,14 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
     s_meter_set_signal(&meter, frame_signal_dbm());
     status.item1 = status_item;
     status.item1_bold = true;
+    if (strcmp(mode, "YSF") == 0) {
+        hotspot_status_t hotspot;
+        hotspot_get_status(&hotspot);
+        if (hotspot.ysf_room[0]) {
+            status.item2 = hotspot.ysf_room;
+            status.item2_bold = true;
+        }
+    }
     bars_draw_status(&status);
 
     header_line_draw(HEADER_LINE_Y, channel_name, NULL);

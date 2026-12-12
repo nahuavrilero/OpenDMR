@@ -125,6 +125,23 @@ static const ui_number_t backlight_timeout = {
     .zero_is_off = true,
 };
 
+static void hotspot_backlight_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_HOTSPOT_BACKLIGHT) ? TEXT_ON : TEXT_OFF));
+}
+
+static void hotspot_backlight_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_HOTSPOT_BACKLIGHT, direction > 0);
+}
+
+static const ui_custom_t hotspot_backlight = {
+    .format = hotspot_backlight_format,
+    .change = hotspot_backlight_change,
+    .is_bool = true,
+};
+
 static const ui_bit_t auto_night = {
     .word = &settings.bitfield_options,
     .mask = SETTINGS_BIT_AUTO_NIGHT,
@@ -348,6 +365,7 @@ static const ui_item_t display_options_items[] = {
     {TEXT_BRIGHTNESS_OFF, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_off, NULL},
     {TEXT_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &backlight_mode, NULL},
     {TEXT_BACKLIGHT_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &backlight_timeout, NULL},
+    {TEXT_HOTSPOT_BACKLIGHT, ICONS_COUNT, UI_ITEM_CUSTOM, &hotspot_backlight, NULL},
     {TEXT_AUTO_NIGHT, ICONS_COUNT, UI_ITEM_BIT, &auto_night, NULL},
     {TEXT_LEDS, ICONS_COUNT, UI_ITEM_BIT, &leds, NULL},
     {TEXT_STANDBY_LED, ICONS_COUNT, UI_ITEM_CUSTOM, &standby_led, NULL},

@@ -48,6 +48,7 @@
 #define EXTRA_OPTION_STYLE_CLASSIC       (1UL << 8) // the display style (#368): classic, the controls as up to 0.11 (the
                                                     // S meter in two-colour segments); off: colour (widgets_classic())
 #define EXTRA_OPTION_STANDBY_LED         (1UL << 9) // the green LED flashes while idle (#415; off: dark)
+#define EXTRA_OPTION_HOTSPOT_BACKLIGHT   (1UL << 15) // keep the display lit while hotspot mode is active
 
 #define ANALOG_PANEL_DIAGNOSTICS (1u << 0)
 #define ANALOG_PANEL_HISTORY     (1u << 1)

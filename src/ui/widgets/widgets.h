@@ -144,6 +144,7 @@ typedef struct {
     const char *item1;  // e.g. "TS1", "DMO"; NULL: none
     const char *item2;  // e.g. "CC1"
     bool item1_bold;
+    bool item2_bold;
     bool scanning;
     bool has_icon;   // an icon after the items (the FM radio's stereo)
     icons_id_t icon;

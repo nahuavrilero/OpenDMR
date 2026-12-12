@@ -28,8 +28,8 @@ class ReleasePackTests(unittest.TestCase):
         self.cps = self.root / make_release.CPS_FILE
         self.cps.write_text('test CPS', encoding='utf-8')
 
-    def pack(self):
-        return make_release.pack('test', str(self.cps), 'test CPS version')
+    def pack(self, **options):
+        return make_release.pack('test', str(self.cps), 'test CPS version', **options)
 
     def snapshot(self):
         return {path.name: path.read_bytes() for path in self.dist.iterdir()}
@@ -39,11 +39,40 @@ class ReleasePackTests(unittest.TestCase):
         with zipfile.ZipFile(zip_path) as archive:
             self.assertIsNone(archive.testzip())
             self.assertIn('OpenDMR-test/opendmr_BFUV32.bin', archive.namelist())
+            self.assertFalse(any('/tools/MMVDM/' in name for name in archive.namelist()))
         with zipfile.ZipFile(timezone_path) as archive:
             self.assertCountEqual(archive.namelist(), ['tzdb.bin', 'README.md'])
         expected = ['%s  %s' % (make_release.sha256(path), path.name)
                     for path in (zip_path, cps_path, timezone_path)]
         self.assertEqual(sums_path.read_text().splitlines(), expected)
+
+    def test_optional_mmvdm_tool_and_existing_build(self):
+        package = self.root / 'mmdvm-panel-0.7.0-1-x86_64.pkg.tar.zst'
+        package.write_bytes(b'downloaded package')
+        installer = self.root / 'install.sh'
+        installer.write_bytes(b'#!/bin/sh\n')
+        installer.chmod(0o755)
+        firmware = self.root / 'external-build'
+        firmware.mkdir()
+        for name in ('opendmr.bin', 'opendmr_BFUV32.bin'):
+            (firmware / name).write_bytes(b'prebuilt firmware')
+        zip_path, *_ = self.pack(mmvdm_package=package, firmware_dir=firmware, dirty=True)
+        with zipfile.ZipFile(zip_path) as archive:
+            prefix = 'OpenDMR-test/tools/MMVDM/'
+            self.assertEqual(archive.read(prefix + package.name), package.read_bytes())
+            self.assertEqual(archive.read(prefix + 'install.sh'), installer.read_bytes())
+            self.assertIn(package.name, archive.read(prefix + 'README.txt').decode())
+            self.assertEqual(archive.read('OpenDMR-test/opendmr.bin'), b'prebuilt firmware')
+            self.assertIn(b'uncommitted source changes', archive.read('OpenDMR-test/VERSION.txt'))
+
+    def test_missing_mmvdm_installer_keeps_the_previous_release(self):
+        self.pack()
+        previous = self.snapshot()
+        package = self.root / 'mmdvm-panel-test.pkg.tar.zst'
+        package.touch()
+        with self.assertRaisesRegex(SystemExit, 'missing MMVDM file: .*install.sh'):
+            self.pack(mmvdm_package=package)
+        self.assertEqual(self.snapshot(), previous)
 
     def test_missing_firmware_keeps_the_previous_release(self):
         self.pack()

@@ -44,8 +44,8 @@
 // Where the APRS "Send via" was until 0.10.3: bits 1..2, the 2nd one shared with EXTRA_OPTION_HIDE_RECENT_CALLERS
 #define OLD_APRS_VIA_MASK (3UL << 1)
 #define LEGACY_ANALOG_PANEL_ARCHIVE 0x44548009 // keep a legacy duplicate out of the P25 slot
-// Bits 8..14 of OPT1 were unused. Zero in older settings means the default; otherwise store degrees + 1.
-#define SAT_ELEVATION_SHIFT   8
+// Bits 16..22 hold degrees + 1; zero means the default. Bits 8 and 9 now belong to upstream display options.
+#define SAT_ELEVATION_SHIFT   16
 #define SAT_ELEVATION_MASK    (0x7FUL << SAT_ELEVATION_SHIFT)
 #define SAT_ELEVATION_DEFAULT 40
 

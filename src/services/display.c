@@ -50,6 +50,7 @@
 #include "theme.h"
 #include "gps.h"
 #include "position.h"
+#include "hotspot.h"
 
 #define DEFAULT_PERCENT 100
 #define NIGHT_CHECK_MS  1000 // day or night looked at again while lit
@@ -212,6 +213,13 @@ void display_light_tick(uint32_t elapsed_ms)
     if (lit && (night_check_ms >= NIGHT_CHECK_MS)) { // day to night or back while lit
         night_check_ms = 0;
         backlight_set_percent(lit_percent());
+    }
+    if (extra_option(EXTRA_OPTION_HOTSPOT_BACKLIGHT) && hotspot_active()) {
+        if (!lit) {
+            trigger(false);
+        }
+        light_left_ms = 0;
+        return;
     }
     if (mode == SETTINGS_BACKLIGHT_MANUAL) {
         return;

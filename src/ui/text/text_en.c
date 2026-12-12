@@ -89,6 +89,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_SCREEN_INVERT] = "Inverted",
     [TEXT_SCREEN_NORMAL] = "Normal",
     [TEXT_BACKLIGHT_TIMEOUT] = "Timeout",
+    [TEXT_HOTSPOT_BACKLIGHT] = "Hotspot light",
     [TEXT_SCAN_DELAY] = "Scan delay",
     [TEXT_YES___IN_UPPERCASE] = "YES",
     [TEXT_NO___IN_UPPERCASE] = "NO",

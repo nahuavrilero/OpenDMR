@@ -151,8 +151,16 @@ void bars_draw_status(const bars_status_t *data)
             10;
     }
 
-    if (data->item2 && ((x + font_text_width(&font_roboto17, data->item2)) <= right)) {
-        x = font_draw_text(x, text_y, data->item2, &font_roboto17, FONT_ALIGN_LEFT, theme_colour(label)) + 10;
+    if (data->item2 && (x < right)) {
+        const int32_t item_width = right - x;
+        const font_t *item_font = data->item2_bold ? &font_roboto17_bold : &font_roboto17;
+        if (item_width >= font_text_width(item_font, "...")) {
+            // Long hotspot room names should be shortened to the available space,
+            // not dropped completely from the status bar.
+            draw_text_fitted(x, text_y, data->item2, item_font, item_width, label);
+        } else if (font_text_width(item_font, data->item2) <= item_width) {
+            draw_text(x, text_y, data->item2, item_font, FONT_ALIGN_LEFT, label);
+        }
     }
     // the screen's icon after its items (the FM radio's stereo)
     if (data->has_icon && ((x + ICONS_WIDTH) <= right)) {

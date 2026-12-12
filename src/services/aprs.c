@@ -1242,7 +1242,7 @@ void aprs_get_channel_status(uint16_t number, const codeplug_channel_t *channel,
         out->state = TEXT_RX_ONLY;
     } else if ((extra_options_aprs_via() == APRS_VIA_DMR) ||
                ((channel->mode != CODEPLUG_MODE_FM) &&
-                ((aprs.s.mode == MODE_PTT) || (config_frequency(&aprs.config) == 0)))) {
+                ((aprs.s.mode == MODE_PTT) || (aprs_config_frequency(&aprs.config) == 0)))) {
         out->state = TEXT_APRS_UNAVAILABLE;
     } else {
         out->mode = modes[aprs.s.mode];

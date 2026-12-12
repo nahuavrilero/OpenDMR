@@ -764,13 +764,11 @@ static void draw_pass(void)
             snprintf(buffer, sizeof(buffer), "%d°", maximum);
             draw_look_value(148, TEXT_MAXIMUM, buffer);
         }
+        // The compact meter belongs to the polar view; the alternate view already has a full meter.
+        s_meter_data_t column_meter = {0};
+        s_meter_set_signal(&column_meter, frame_signal_dbm());
+        s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &column_meter);
     }
-
-    // The downlink's signal beside them, the S meter's scale upright: the antenna turned to its best
-    s_meter_data_t meter = {0};
-
-    s_meter_set_signal(&meter, frame_signal_dbm());
-    s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &meter);
 
     // The frequencies corrected for the Doppler shift on their cards
     const satellite_freq_t *nominal = satellite_freq(sat, freq_kind);

@@ -63,6 +63,8 @@
 #include "dmr_compat.h"
 #include "hr_c7000.h"
 #include "hotspot.h"
+#include "hotspot_exit.h"
+#include "hotspot_tx_check.h"
 #include "ysf_radio.h"
 
 #define HOTSPOT_TASK_PRIORITY 4 // as the radio task: below the HR_C7000 task that takes the frames
@@ -1308,6 +1310,11 @@ static void uiHotspotUpdateScreen(uint8_t rxCommandState)
     } else {
         status.show = HOTSPOT_SHOW_IDLE;
     }
+    if (!ysf_enabled && hotspotModemState != STATE_POCSAG &&
+        (status.show == HOTSPOT_SHOW_RX || status.show == HOTSPOT_SHOW_TX) &&
+        !status.private_call && status.destination != 0) {
+        status.last_talkgroup = status.destination;
+    }
     status.ysf = ysf_enabled;
     status.pocsag = (hotspotModemState == STATE_POCSAG);
     status.rx_freq = hotspotFreqRx;
@@ -1330,7 +1337,7 @@ static void hostConnected(void)
 bool hotspot_ysf_tx_allowed(void)
 {
     return running && ysf_enabled && frequency_set && !stop_asked &&
-           (hotspotModemState == STATE_YSF) && (radio_tx_check() == RADIO_TX_OK);
+           (hotspotModemState == STATE_YSF) && hotspot_tx_check_ok(radio_tx_check(), true);
 }
 
 static void getStatus(void)
@@ -1484,7 +1491,7 @@ static void getVersion(void)
     buf[3] = PROTOCOL_VERSION;
 
     const bool bluedv = settings.hotspot_type == HOTSPOT_TYPE_BLUEDV;
-    snprintf(buffer, sizeof(buffer), HOTSPOT_VERSION, bluedv ? "BlueDV" : "MMDVM", bluedv ? "" : " YSF");
+    snprintf(buffer, sizeof(buffer), HOTSPOT_VERSION, bluedv ? "BlueDV" : "MMDVM", bluedv ? "" : " YSF OD_EXIT1");
     for (uint8_t i = 0; buffer[i] != 0x00; i++, count++) {
         buf[count] = (uint8_t)buffer[i];
     }
@@ -1518,6 +1525,11 @@ static uint8_t setQSOInfo(const uint8_t *data, uint8_t length)
         return 4;
     }
 
+    if (hotspot_exit_frame(data, length) && (settings.hotspot_type == HOTSPOT_TYPE_MMDVM)) {
+        // Explicit MMVDM shutdown; the task exits after replying, using the normal safe cleanup.
+        hotspot_stop();
+        return 0;
+    }
     if (data[3] == 250) { // IP info from MMDVMHost's CAST display driver
         char buf[26];     // MMDVMHost use an array of 25
         char *pBuf = buf;
@@ -1532,6 +1544,15 @@ static uint8_t setQSOInfo(const uint8_t *data, uint8_t length)
             pBuf = pIface + 1;
         }
         snprintf(status.ip, sizeof(status.ip), "%.21s", pBuf);
+        uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
+        return 0;
+    } else if (data[3] == 251) { // Selected YSF room, sent by MMDVMHost
+        const uint8_t room_len = (uint8_t)MIN(length - MMDVM_HEADER_LENGTH - 1, (int)sizeof(status.ysf_room) - 1);
+        memset(status.ysf_room, 0, sizeof(status.ysf_room));
+        if (room_len > 0) {
+            memcpy(status.ysf_room, data + MMDVM_HEADER_LENGTH + 1, room_len);
+            chomp(status.ysf_room);
+        }
         uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
         return 0;
     } else if ((data[3] != STATE_DMR) && (data[3] != STATE_POCSAG)) { // We just want DMR and POCSAG QSO info
@@ -2352,7 +2373,7 @@ static uint8_t setFreq(const uint8_t *data, uint8_t length)
     hotspotPowerLevel = (rf_power != 255) ? power_level_of(rf_power) : settings.tx_power_level;
     channel.libre_dmr_power = (rf_power != 255) ? (uint8_t)(hotspotPowerLevel + 1) : 0;
     trxSetChannel();
-    frequency_set = radio_tx_check() == RADIO_TX_OK;
+    frequency_set = hotspot_tx_check_ok(radio_tx_check(), ysf_enabled);
     return frequency_set ? 0 : 4; // out of the band limits of the settings
 }
 

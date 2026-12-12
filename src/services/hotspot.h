@@ -71,8 +71,10 @@ typedef struct {
     int power_level;       // the radio's levels (0 - 9); -1: the settings'
     uint32_t source;       // the call shown (RX or TX)
     uint32_t destination;
+    uint32_t last_talkgroup; // most recent DMR group call in this hotspot session
     bool private_call;
     ysf_caller_t ysf_caller;
+    char ysf_room[24];
     char ip[22];           // from MMDVMHost's CAST display driver
 } hotspot_status_t;
 

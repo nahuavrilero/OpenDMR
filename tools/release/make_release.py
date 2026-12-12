@@ -12,6 +12,7 @@ CLI, logged in: gh auth login) and uploads them. The OpenGD77 CPS is not in it: 
         --notes FILE  the release text (Markdown; default: the commits since the last v* tag)
         --draft / --prerelease   --repo va3bpf/OpenDMR
         --cps FILE    this opendmr-cps.html instead of the one of the latest CPS release
+        --mmvdm-package FILE   include the MMDVM Panel Linux package and its sibling install.sh in tools/MMVDM/
 
 The working tree must be clean (the firmware shows the commit it was built from); --dirty packs it anyway, not with
 --publish.
@@ -140,14 +141,37 @@ def sha256(path):
     return h.hexdigest()
 
 
-def pack_assets(version, cps_path, cps_version, output_dir):
+def write_mmvdm_tools(archive, name, package):
+    package = os.path.abspath(package)
+    filename = os.path.basename(package)
+    if not filename.startswith('mmdvm-panel-') or not filename.endswith('.pkg.tar.zst'):
+        sys.exit('expected an MMDVM Panel Arch package (.pkg.tar.zst): %s' % package)
+    installer = os.path.join(os.path.dirname(package), 'install.sh')
+    for path in (package, installer):
+        if not os.path.isfile(path):
+            sys.exit('missing MMVDM file: %s' % path)
+    prefix = name + '/tools/MMVDM/'
+    archive.write(package, prefix + filename, compress_type=zipfile.ZIP_STORED)
+    archive.write(installer, prefix + 'install.sh')
+    archive.writestr(prefix + 'README.txt',
+                     'MMDVM Panel es un proyecto independiente de OpenDMR-Nahu.\n'
+                     'Paquete para Arch Linux y Omarchy x86_64. En la máquina conectada al handy,\n'
+                     'extraé el ZIP y ejecutá este comando desde la carpeta MMVDM.\n\n'
+                     '    sh install.sh "./%s"\n\n'
+                     'El instalador usa pacman para resolver las dependencias.\n'
+                     'Abrí http://127.0.0.1:8080/ en el navegador.\n'
+                     'Obtené la clave con /usr/bin/mmdvm-panel web-key.\n' % filename)
+
+
+def pack_assets(version, cps_path, cps_version, output_dir, *, mmvdm_package=None, firmware_dir=None, dirty=False):
     name = 'OpenDMR-%s' % version
     zip_path = os.path.join(output_dir, name + '.zip')
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
         for inside, source in FILES.items():
-            path = os.path.join(ROOT, source)
+            path = (os.path.join(firmware_dir, inside) if firmware_dir and source.startswith('src/build/')
+                    else os.path.join(ROOT, source))
             if not os.path.exists(path):
-                sys.exit('missing: %s' % source)
+                sys.exit('missing: %s' % path)
             z.write(path, '%s/%s' % (name, inside))
         for inside, source in FOLDERS.items():
             for folder, _, files in os.walk(os.path.join(ROOT, source)):
@@ -156,8 +180,16 @@ def pack_assets(version, cps_path, cps_version, output_dir):
                     rel = os.path.relpath(path, os.path.join(ROOT, source)).replace(os.sep, '/')
                     z.write(path, '%s/%s/%s' % (name, inside, rel))
         z.write(cps_path, '%s/%s' % (name, CPS_FILE))
-        z.writestr('%s/VERSION.txt' % name, 'OpenDMR %s\ncommit %s\nbuilt %s\nCPS %s\n' % (
-            version, git('rev-parse', 'HEAD'), datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), cps_version))
+        if mmvdm_package:
+            write_mmvdm_tools(z, name, mmvdm_package)
+        version_info = 'OpenDMR %s\ncommit %s\n%s %s\nCPS %s\n' % (
+            version, git('rev-parse', 'HEAD'), 'packaged' if firmware_dir else 'built',
+            datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), cps_version)
+        if dirty:
+            version_info += 'Local package with uncommitted source changes.\n'
+        if mmvdm_package:
+            version_info += 'MMDVM Panel package: %s\n' % os.path.basename(mmvdm_package)
+        z.writestr('%s/VERSION.txt' % name, version_info)
     cps_asset = os.path.join(output_dir, CPS_FILE)
     shutil.copyfile(cps_path, cps_asset)
     timezone_asset = os.path.join(output_dir, name + '-timezone-data.zip')
@@ -173,12 +205,14 @@ def pack_assets(version, cps_path, cps_version, output_dir):
     return assets
 
 
-def pack(version, cps_path, cps_version):
-    os.makedirs(DIST, exist_ok=True)
+def pack(version, cps_path, cps_version, *, output_dir=None, mmvdm_package=None, firmware_dir=None, dirty=False):
+    output_dir = output_dir or DIST
+    os.makedirs(output_dir, exist_ok=True)
     # Finish packaging and checksumming before replacing a previous release.
-    with tempfile.TemporaryDirectory(prefix='.release-', dir=DIST) as staging:
-        staged = pack_assets(version, cps_path, cps_version, staging)
-        assets = [os.path.join(DIST, os.path.basename(path)) for path in staged]
+    with tempfile.TemporaryDirectory(prefix='.release-', dir=output_dir) as staging:
+        staged = pack_assets(version, cps_path, cps_version, staging, mmvdm_package=mmvdm_package,
+                             firmware_dir=firmware_dir, dirty=dirty)
+        assets = [os.path.join(output_dir, os.path.basename(path)) for path in staged]
         for source, target in zip(staged, assets):
             os.replace(source, target)
     for a in assets:
@@ -209,7 +243,7 @@ def publish(args, version, assets):
                             cwd=ROOT, capture_output=True, text=True)
     if remote.returncode != 0:
         sys.exit('gh: %s' % remote.stderr.strip())
-    notes = os.path.join(DIST, 'NOTES.md')
+    notes = os.path.join(os.path.dirname(assets[0]), 'NOTES.md')
     with open(notes, 'w', encoding='utf-8') as f:
         f.write(open(args.notes, encoding='utf-8').read() if args.notes else notes_since_last_tag(version))
     cmd = [gh, 'release', 'create', 'v' + version, *assets, '--repo', args.repo, '--target', head,
@@ -232,11 +266,17 @@ def main():
     ap.add_argument('--repo', default=DEFAULT_REPO)
     ap.add_argument('--notes')
     ap.add_argument('--cps', help='opendmr-cps.html to pack (default: the latest CPS release)')
+    ap.add_argument('--mmvdm-package', help='include this MMDVM Panel package and the adjacent install.sh')
+    ap.add_argument('--firmware-dir', help='read opendmr.bin and opendmr_BFUV32.bin from this directory with --no-build')
+    ap.add_argument('--output-dir', help='write release assets here (default: dist/)')
     ap.add_argument('--draft', action='store_true')
     ap.add_argument('--prerelease', action='store_true')
     args = ap.parse_args()
 
-    if git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none'):
+    if args.firmware_dir and (not args.no_build or args.publish):
+        ap.error('--firmware-dir requires --no-build and is for local packaging')
+    dirty = bool(git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none'))
+    if dirty:
         if args.publish or not args.dirty:
             sys.exit('the working tree has changes: commit them first (or --dirty, without --publish)')
     version = args.version or '%s-%s' % (datetime.date.today().strftime('%Y.%m.%d'),
@@ -244,7 +284,8 @@ def main():
     if not args.no_build:
         build()
     cps_path, cps_version = cps(args)
-    assets = pack(version, cps_path, cps_version)
+    assets = pack(version, cps_path, cps_version, output_dir=args.output_dir, mmvdm_package=args.mmvdm_package,
+                  firmware_dir=args.firmware_dir, dirty=dirty)
     if args.publish:
         publish(args, version, assets)
 

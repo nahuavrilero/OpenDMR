@@ -160,6 +160,8 @@ static void draw(void)
     bar.state = tx ? BARS_TRANSMITTING : ((s.show == HOTSPOT_SHOW_RX) ? BARS_RECEIVING : BARS_IDLE);
     bar.item1 = s.ysf ? "YSF" : "DMR";
     bar.item1_bold = true;
+    // Put the YSF room in the status bar, which won't overlap the caller details below.
+    // The status bar omits item2 automatically when it cannot fit beside the clock and icons.
     bar.item2 = s.ysf ? NULL : cc;
     bars_draw_status(&bar);
 
@@ -179,8 +181,8 @@ static void draw(void)
         case HOTSPOT_SHOW_TX:
             if (s.ysf) {
                 draw_call(s.ysf_caller.source[0] ? s.ysf_caller.source : "YSF", tx);
-                qso_panel_draw_ysf_details(s.ysf_caller.source, WIDGET_SAFE, FREQ_CARD_Y + FREQ_CARD_H + 8,
-                                           FB_WIDTH - 2 * WIDGET_SAFE);
+                qso_panel_draw_ysf_hotspot_details(s.ysf_caller.source, s.ysf_room, WIDGET_SAFE,
+                                                   FREQ_CARD_Y + FREQ_CARD_H + 2, FB_WIDTH - 2 * WIDGET_SAFE);
                 if (s.ysf_caller.valid) {
                     snprintf(buffer, sizeof(buffer), "DG-ID %u", (unsigned)s.ysf_caller.dgid);
                     (void)chip_draw_icon(WIDGET_SAFE, CALL_Y + CALL_H + CHIPS_GAP, ICONS_TALKGROUP,
@@ -209,6 +211,10 @@ static void draw(void)
 
     if (s.show != HOTSPOT_SHOW_WAITING) {
         draw_frequency(tx, tx ? s.tx_freq : s.rx_freq);
+    }
+    if (!s.ysf && !s.pocsag && s.last_talkgroup != 0) {
+        snprintf(buffer, sizeof(buffer), "%s %lu", text(TEXT_TG), (unsigned long)s.last_talkgroup);
+        bars_draw_message(buffer, THEME_COLOUR_PANEL_LABEL);
     }
 }
 
