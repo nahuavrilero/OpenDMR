@@ -73,7 +73,7 @@
 #include "channel_screen.h"
 #include "lockouts.h"
 #include "channel_details.h"
-#include "quick_menu.h"
+#include "channel_grid.h"
 #include "vfo_screen.h"
 #include "power.h"
 #include "lock_screen.h"
@@ -118,12 +118,22 @@
 #define TONE_Y         192 // the chips: DMR the TG; FM the tone and the squelch
 #define S_METER_Y   250
 
-const uint16_t vfo_screen_steps[VFO_SCREEN_STEPS] = {250, 500, 625, 1000, 1250, 2500, 3000, 5000};
-#define SSB_STEP 10 // USB, LSB: the knob tunes 100 Hz a click whatever the VFO's step
+// The same index means another step in USB and LSB: theirs start at 100 Hz, to tune a voice in (#471)
+static const uint16_t steps[VFO_SCREEN_STEPS] = {250, 500, 625, 1000, 1250, 2500, 3000, 5000};
+static const uint16_t ssb_steps[VFO_SCREEN_STEPS] = {10, 50, 100, 250, 500, 625, 900, 1000};
 
-static unsigned step_of(const codeplug_channel_t *v)
+unsigned vfo_screen_step_of(const codeplug_channel_t *v)
 {
-    return codeplug_mode_is_ssb(v->mode) ? SSB_STEP : vfo_screen_steps[(v->vfo_flag5 >> VFO_STEP_SHIFT) % VFO_SCREEN_STEPS];
+    unsigned index = (v->vfo_flag5 >> VFO_STEP_SHIFT) % VFO_SCREEN_STEPS;
+
+    return codeplug_mode_is_ssb(v->mode) ? ssb_steps[index] : steps[index];
+}
+
+void vfo_screen_step_mode_changed(codeplug_channel_t *v, uint8_t old_mode)
+{
+    if (codeplug_mode_is_ssb(v->mode) != codeplug_mode_is_ssb(old_mode)) {
+        v->vfo_flag5 &= (uint8_t)~(0x0F << VFO_STEP_SHIFT); // the first step of the other list
+    }
 }
 
 // The bands of the radio (codeplug_frequency_is_valid()), to go from the end of one to the next with the knob
@@ -230,7 +240,7 @@ static codeplug_channel_t *vfo(void)
 
 unsigned vfo_screen_step(void)
 {
-    return step_of(vfo());
+    return vfo_screen_step_of(vfo());
 }
 
 static void compute_radio_channel(void)
@@ -360,7 +370,7 @@ void vfo_screen_leave(void)
 static void step_frequency(int steps, bool tx_frequency)
 {
     codeplug_channel_t *v = vfo();
-    int32_t increment = steps * (int32_t)step_of(v);
+    int32_t increment = steps * (int32_t)vfo_screen_step_of(v);
     uint32_t rx = v->rx_freq;
     uint32_t tx = v->tx_freq;
 
@@ -484,7 +494,7 @@ static bool scan_skipped(uint32_t frequency)
 static uint32_t scan_next(void)
 {
     codeplug_channel_t *v = vfo();
-    uint32_t step = step_of(v);
+    uint32_t step = vfo_screen_step_of(v);
     uint32_t low;
     uint32_t high;
     uint32_t f = v->rx_freq;
@@ -555,7 +565,10 @@ static void toggle_mode(void)
 {
     codeplug_channel_t *v = vfo();
 
+    uint8_t old_mode = v->mode;
+
     v->mode = codeplug_mode_step(v->mode, 1);
+    vfo_screen_step_mode_changed(v, old_mode);
     ui_key_beep((v->mode == CODEPLUG_MODE_FM) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
     changed();
 }
@@ -745,6 +758,9 @@ static bool do_action(keymap_action_t action)
         case KEYMAP_LOCK:
             lock_screen_lock(true, lock_screen_is_ptt_locked());
             return true;
+        case KEYMAP_P25_HOLD:
+            (void)lockouts_hold_followed_group();
+            return true;
         case KEYMAP_MONITOR:
         case KEYMAP_MONITOR_HOLD: {
             bool on = (action == KEYMAP_MONITOR) ? !radio_monitoring() : keymap_held();
@@ -793,16 +809,16 @@ static bool handle_key(const ui_event_t *ev)
             step_frequency(((ev->key == UI_KEY_UP) ? 1 : -1), editing_tx); // the one chosen (SK2 + up / down)
             return true;
         case UI_KEY_GREEN:
-            // held: the main menu; a press: the menu of the VFO (with SK2: its details)
+            // held: the VFO's grid; a press: the main menu (with SK2: the VFO's details)
             if ((ev->type == UI_EVENT_KEY_LONG) && green_down) {
                 green_down = false;
-                ui_push(&list_screen, (void *)&main_menu);
+                ui_push(&channel_grid_screen, NULL);
             } else if ((ev->type == UI_EVENT_KEY_RELEASE) && green_down) {
                 green_down = false;
                 if (ev->modifiers & UI_MODIFIER_SK2) {
                     ui_push(&channel_details_screen, NULL);
                 } else {
-                    quick_menu_open_vfo();
+                    ui_push(&list_screen, (void *)&main_menu);
                 }
             }
             return false;
@@ -846,6 +862,7 @@ static bool handle_event(const ui_event_t *ev)
                 case SCAN_KEY_AGAIN:
                     (void)keymap_action(ev, KEYMAP_SCREEN_VFO);
                     scan_begin(scan.direction);
+                    scan.move_now = true; // off the frequency it stopped on: its call may still be on
                     return true;
                 default:
                     break;
@@ -861,6 +878,7 @@ static bool handle_event(const ui_event_t *ev)
                     return true;
                 case SCAN_KEY_AGAIN:
                     scan_begin(scan.direction);
+                    scan.move_now = true; // off the frequency it stopped on: its call may still be on
                     return true;
                 default:
                     break;
@@ -1010,6 +1028,25 @@ void vfo_screen_draw_step_marks(int32_t x, int32_t y, const char *frequency, con
     }
 }
 
+// A frequency (10 Hz units) in MHz without the zeros at its end, to the kHz: 280, 144.5, 438.125 (the scan's range)
+static void format_mhz_short(uint32_t frequency, char *out, size_t size)
+{
+    unsigned khz = (unsigned)((frequency % 100000) / 100);
+    int decimals = 3;
+
+    while ((decimals > 0) && (khz % 10 == 0)) {
+        khz /= 10;
+        decimals--;
+    }
+    unsigned long mhz = (unsigned long)(frequency / 100000);
+
+    if (decimals == 0) {
+        snprintf(out, size, "%lu", mhz);
+    } else {
+        snprintf(out, size, (decimals == 1) ? "%lu.%01u" : ((decimals == 2) ? "%lu.%02u" : "%lu.%03u"), mhz, khz);
+    }
+}
+
 // A frequency card (widgets.h): its colour edge (green RX, red TX), "RX" / "TX" and "MHz" in its top corners, the
 // frequency large under them (the digits typed while entering it). The one the keys change: in the text colour, the
 // digits of its step marked (^).
@@ -1049,7 +1086,7 @@ static void draw(void)
     bool swapped = ((held & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) == (UI_MODIFIER_SK1 | UI_MODIFIER_SK2));
     uint32_t rx = (swapped ? v->tx_freq : v->rx_freq);
     uint32_t tx = (swapped ? v->rx_freq : v->tx_freq);
-    unsigned step = step_of(v);
+    unsigned step = vfo_screen_step_of(v);
     char buffer[40];
     dmr_call_t call;
     p25_call_t p25;
@@ -1111,10 +1148,13 @@ static void draw(void)
         scan_card_t card;
         char title[32];
 
+        char low_text[12];
+        char high_text[12];
+
         scan_range(&low, &high);
-        snprintf(buffer, sizeof(buffer), "%lu.%03lu - %lu.%03lu", (unsigned long)(low / 100000),
-                 (unsigned long)((low % 100000) / 100), (unsigned long)(high / 100000),
-                 (unsigned long)((high % 100000) / 100));
+        format_mhz_short(low, low_text, sizeof(low_text)); // short: room for it beside the card's title (#528)
+        format_mhz_short(high, high_text, sizeof(high_text));
+        snprintf(buffer, sizeof(buffer), "%s - %s", low_text, high_text);
         scan_card_fill(&scan, &card, title, sizeof(title));
         card.right = buffer;
         scan_card_draw(TX_CARD_Y, FREQ_CARD_H, &card);
@@ -1140,8 +1180,9 @@ static void draw(void)
             char nac[12];
 
             codeplug_text_nac(codeplug_p25_nac(v), nac, sizeof(nac));
-            // "CC": trunk following, the control channel heard (p25_radio_control_heard())
-            snprintf(buffer, sizeof(buffer), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
+            // "CC": trunk following, the control channel heard (p25_radio_control_heard()); "HOLD": a talk group held
+            snprintf(buffer, sizeof(buffer), "%s%s",
+                     (p25_radio_held_group() != 0) ? "HOLD  " : (p25_radio_control_heard() ? "CC  " : ""), nac);
             (void)chip_draw(cx, TONE_Y, buffer, chip_font, THEME_COLOUR_TEXT_DIM, false);
         }
     } else if ((v->mode == CODEPLUG_MODE_M17) || (v->mode == CODEPLUG_MODE_YSF) || (v->mode == CODEPLUG_MODE_DSTAR)) {
@@ -1191,7 +1232,7 @@ static void draw(void)
         bottom.right = ts_cc; // right aligned
     }
     if (v->mode == CODEPLUG_MODE_NXDN) {
-        bottom.item2 = "6.25K"; // NXDN48
+        bottom.item2 = codeplug_channel_nxdn96(v) ? "12.5K" : "6.25K"; // NXDN96, NXDN48
     }
     if (codeplug_mode_is_ssb(v->mode)) {
         bottom.item2 = "3K";

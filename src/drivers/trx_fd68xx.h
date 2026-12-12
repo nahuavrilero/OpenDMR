@@ -66,6 +66,7 @@ typedef struct {
 void fd68xx_write_table(const fd68xx_setting_t *settings, uint32_t count);
 void fd68xx_note_defaults(void); // after the post init table: 0x3D and 0x2F as the chip has them, for FM
 void fd68xx_set_demod(trx_demod_t demod); // the demodulator registers all FD68xx chips share (then the chip's own)
+void fd68xx_afc_digital(void);           // after a chip's DMR table: the AFC on (550 Hz) for the digital modes
 void fd68xx_set_rx_tone(uint16_t tone);   // the receive tone (after the chip's own registers for it)
 
 /* Steps (trx_driver.h) as they are */
@@ -87,6 +88,9 @@ void fd68xx_tx_tone_hz(uint16_t hz);
 void fd68xx_tx_tail(bool dcs, bool phase_shift);
 void fd68xx_tx_tail_end(void);
 void fd68xx_tx_fsk(const uint8_t *data, uint32_t length, bool wide);
+void fd68xx_tx_baseband(bool on);
+void fd68xx_ssb_baseband(void);
+void fd68xx_rf_gain(uint16_t gains);
 void fd68xx_af_out(bool on);
 void fd68xx_read_signal(uint8_t *signal, uint8_t *noise);
 void fd68xx_set_tx_tone(uint16_t tone);

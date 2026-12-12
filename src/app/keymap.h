@@ -68,6 +68,7 @@ typedef enum {
     KEYMAP_MONITOR,            // none by default: the squelch held open on an analog channel, on / off (#313)
     KEYMAP_MONITOR_HOLD,       // none by default: the same while held (keymap_held()); not a side key alone
     KEYMAP_DUAL_WATCH,         // SK1 + 6: Dual Watch on / off
+    KEYMAP_P25_HOLD,           // none by default: P25 trunking, the talk group followed held / released (#402)
     KEYMAP_ACTIONS
 } keymap_action_t;
 

@@ -50,7 +50,7 @@ void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, cons
 // large, the destination over the S meter ("ALL" for a broadcast), "M17" in the bottom bar
 void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const char *power);
 // Draw the saved name, place and country for a YSF source on any call screen.
-void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_t width);
+void qso_panel_draw_ysf_details(const char *source, const char *position, int32_t x, int32_t y, int32_t width);
 void qso_panel_draw_ysf_hotspot_details(const char *source, const char *room, int32_t x, int32_t y, int32_t width);
 void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power);
 // A D-STAR caller: MY1/MY2 large ("D-STAR" dimmed before the header is known), YOUR over the S meter (CQCQCQ: a

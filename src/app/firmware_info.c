@@ -122,11 +122,13 @@ static void draw(void)
         list_view_draw_row(visible, &row);
     }
 
+#if INFO_ROWS > LIST_VIEW_ROWS
     const int32_t track_height = LIST_VIEW_ROWS * LIST_VIEW_ROW_HEIGHT;
     const int32_t thumb_height = (track_height * LIST_VIEW_ROWS) / INFO_ROWS;
     const int32_t thumb_y = LIST_VIEW_TOP + (first * (track_height - thumb_height)) / MAX_SCROLL;
     draw_fill_rect(FB_WIDTH - 5, LIST_VIEW_TOP, 2, track_height, THEME_COLOUR_LINE);
     draw_fill_rect(FB_WIDTH - 5, thumb_y, 2, thumb_height, THEME_COLOUR_ACCENT);
+#endif
 
     bars_draw_keys(NULL, text(TEXT_UI_BACK));
 }

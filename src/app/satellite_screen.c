@@ -31,7 +31,8 @@
  * satellites.png). The predictions are services/satellite.c, from the keps in the codeplug and the location of the
  * settings.
  *
- *   - the coming passes in time order: UP / DOWN move, the left key opens one, # filters by maximum elevation;
+ *   - the coming passes in time order: UP / DOWN move, the left key opens one, # switches the filter by maximum
+ *     elevation (on from the start when its threshold is over 0);
  *   - a pass: polar track (done solid, to come dotted), the satellite now, azimuth / elevation / maximum, the Doppler
  *     corrected frequencies of one kind (the left key: voice, APRS, other); DOWN toggles the signal view,
  *     * shows the passes of the satellite;
@@ -105,6 +106,13 @@
 #define FLAG4_WIDE     0x02
 #define FLAG4_RX_ONLY  0x04
 
+#define FILTER_BUDGET    2 // uncached maxima per timer event
+#define SIGNAL_READING_Y 55 // the signal view (DOWN on a pass)
+#define SIGNAL_METER_Y   100
+#define SIGNAL_LOOK_Y    167
+#define SIGNAL_LOOK_H    33
+#define SIGNAL_FREQ_Y    201
+
 typedef enum {
     VIEW_LIST,
     VIEW_PASS,
@@ -166,10 +174,10 @@ static void format_duration(char *buffer, size_t size, int32_t seconds)
 // The passes of all the satellites in time order
 static void build_entries(void)
 {
-    entry_count = 0;
     if (filter_pending) {
-        return;
+        return; // the list as it was (and its selection) until the maxima are known
     }
+    entry_count = 0;
     int threshold = extra_options_sat_elevation();
 
     for (int s = 0; s < satellite_count(); s++) {
@@ -242,7 +250,7 @@ static void enter(void *arg)
         sat_aprs = false;
         view = VIEW_LIST;
         selected = 0;
-        filter_on = false;
+        filter_on = (extra_options_sat_elevation() > 0); // the threshold set: on at once, # shows them all (#394)
         filter_pending = false;
         freq_kind = SATELLITE_FREQ_VOICE;
         has_clock = datetime_is_valid();
@@ -396,6 +404,7 @@ static bool handle(const ui_event_t *ev)
         if (predicted && press && (ev->key == UI_KEY_HASH)) {
             filter_on = !filter_on;
             selected = 0;
+            entry_count = 0; // "Predicting" while the maxima are computed
             update_list();
             ui_timer_start(filter_pending ? PREDICT_MS : REFRESH_MS);
             return true;
@@ -732,12 +741,19 @@ static void draw_pass(void)
     s_meter_data_t meter = {0};
 
     if (signal_view) {
-        meter.active =
-            tuned && (radio_rx_frequency() == channel.rx_freq) && !radio_is_transmitting() && (radio_signal() != 0);
-        int dbm = meter.active ? radio_signal_dbm() : 0;
+        static uint32_t frame; // read once per frame: draw_pass() runs once per strip
+        static bool active;
+
+        if (frame != ui_frame()) {
+            frame = ui_frame();
+            active = tuned && (radio_rx_frequency() == channel.rx_freq) && !radio_is_transmitting() &&
+                     (radio_signal() != 0);
+        }
+        meter.active = active;
+        int dbm = meter.active ? frame_signal_dbm() : 0;
 
         if (meter.active) {
-            meter.open = radio_is_receiving();
+            meter.open = frame_receiving();
             s_meter_set_signal(&meter, dbm);
         }
         draw_pass_signal(&look, in_pass, maximum, &meter, dbm);
@@ -764,10 +780,10 @@ static void draw_pass(void)
             snprintf(buffer, sizeof(buffer), "%d°", maximum);
             draw_look_value(148, TEXT_MAXIMUM, buffer);
         }
-        // The compact meter belongs to the polar view; the alternate view already has a full meter.
-        s_meter_data_t column_meter = {0};
-        s_meter_set_signal(&column_meter, frame_signal_dbm());
-        s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &column_meter);
+
+        // The downlink's signal beside them, the S meter's scale upright: the antenna turned to its best
+        s_meter_set_signal(&meter, frame_signal_dbm());
+        s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &meter);
     }
 
     // The frequencies corrected for the Doppler shift on their cards

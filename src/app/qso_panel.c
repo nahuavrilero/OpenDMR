@@ -222,8 +222,11 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     const font_t *call_font; // callsign_font()
     bars_status_t status = {.state = BARS_RECEIVING};
     s_meter_data_t meter = {.active = true, .open = true, .compact = true};
-    bars_mode_t bottom = {.mode = mode, .item1 = power, // as the screen's (NXDN48: 6.25 kHz)
-                                .item2 = (mode && (strcmp(mode, "NXDN") == 0)) ? "6.25K" : "12.5K"};
+    codeplug_channel_t on;
+    bool nxdn48 = (mode && (strcmp(mode, "NXDN") == 0)) && !(radio_get_channel(&on) && codeplug_channel_nxdn96(&on));
+    bars_mode_t bottom = {.mode = mode,
+                          .item1 = power, // as the screen's (NXDN48: 6.25 kHz; NXDN96 12.5)
+                          .item2 = nxdn48 ? "6.25K" : "12.5K"};
     char caller[LAST_HEARD_TEXT_SIZE];
     char callsign[LAST_HEARD_TEXT_SIZE];
     char rest[LAST_HEARD_TEXT_SIZE];
@@ -414,7 +417,7 @@ static void ysf_caller_details(const dmr_ids_info_t *caller, char *place, size_t
         snprintf(location, location_size, "%s", caller->country);
 }
 
-void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_t width)
+void qso_panel_draw_ysf_details(const char *source, const char *position, int32_t x, int32_t y, int32_t width)
 {
     const dmr_ids_info_t *caller = ysf_caller_info(source);
     char place[96];
@@ -424,9 +427,16 @@ void qso_panel_draw_ysf_details(const char *source, int32_t x, int32_t y, int32_
     const char *details[] = {caller ? caller->name : "", place, caller ? caller->country : ""};
     const int32_t lines[] = {0, 25, 45};
     const font_t *fonts[] = {&font_roboto20, &font_roboto17, &font_roboto17};
+    int32_t country_width = width;
+    if (position && position[0]) {
+        int32_t right = x + width - font_text_width(&font_roboto17, position);
+        draw_text(right, y + lines[DETAIL_COUNTRY], position, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_SECOND);
+        country_width = right - x - 8;
+    }
     for (unsigned i = 0; i < DETAILS; i++) {
-        if (details[i][0]) {
-            draw_text_fitted(x, y + lines[i], details[i], fonts[i], width, DETAIL_COLOURS[i]);
+        int32_t available = (i == DETAIL_COUNTRY) ? country_width : width;
+        if (details[i][0] && available > 0) {
+            draw_text_fitted(x, y + lines[i], details[i], fonts[i], available, DETAIL_COLOURS[i]);
         }
     }
 }
@@ -456,9 +466,11 @@ void qso_panel_draw_ysf_hotspot_details(const char *source, const char *room, in
 }
 
 // a call of a mode with callsigns (M17, YSF, D-STAR): src ("" not known yet: the mode's name shown dimmed), to,
-// status_item on the status bar (or NULL), to_right right of the destination (or NULL)
+// status_item on the status bar (or NULL), to_right right of the destination (or NULL), position on the header's
+// right (or NULL: the caller's position when the call carries one)
 static void draw_callsign_call(const char *mode, const char *src, const char *to, const char *status_item,
-                               const char *to_right, const char *channel_name, const char *power, bool details)
+                               const char *to_right, const char *position, const char *channel_name,
+                               const char *power, bool details)
 {
     const font_t *call_font; // callsign_font()
     bars_status_t status = {.state = BARS_RECEIVING};
@@ -488,7 +500,10 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
               src[0] ? THEME_COLOUR_TEXT : THEME_COLOUR_TEXT_LABEL);
 
     if (details) {
-        qso_panel_draw_ysf_details(src, IN_X, DETAIL_Y[DETAIL_NAME], FB_WIDTH - WIDGET_SAFE - 8 - IN_X);
+        qso_panel_draw_ysf_details(src, position, IN_X, DETAIL_Y[DETAIL_NAME], FB_WIDTH - WIDGET_SAFE - 8 - IN_X);
+    }
+    if (!details && position && position[0]) {
+        draw_text(FB_WIDTH / 2, CARD_Y + 44, position, &font_roboto20, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT_SECOND);
     }
 
     // The chips: to whom, the call's time, the DG-ID or the repeater (to_right)
@@ -504,7 +519,7 @@ void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const 
 {
     const char *to = (strcmp(call->dst, "ALL") == 0) ? text(TEXT_ALL_CALL) : call->dst;
 
-    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, channel_name, power, false);
+    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, NULL, channel_name, power, false);
 }
 
 void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power)
@@ -512,9 +527,15 @@ void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const 
     // ten '*' (or not known yet): a group / CQ call
     const char *to = (!call->dst[0] || (call->dst[0] == '*')) ? text(TEXT_ALL_CALL) : call->dst;
     char dgid[12];
+    char location[24];
+    const char *position = NULL;
 
+    if (call->has_location) {
+        position_format_short(location, sizeof(location), call->latitude_e5, call->longitude_e5);
+        position = location;
+    }
     snprintf(dgid, sizeof(dgid), "DG-ID %u", (unsigned)call->dgid);
-    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, channel_name, power, true);
+    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, position, channel_name, power, true);
 }
 
 void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, const char *power)
@@ -528,7 +549,7 @@ void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, co
     } else {
         snprintf(src, sizeof(src), "%s", call->my1);
     }
-    draw_callsign_call("D-STAR", src, to, NULL, rpt, call->msg[0] ? call->msg : channel_name, power, false);
+    draw_callsign_call("D-STAR", src, to, NULL, rpt, NULL, call->msg[0] ? call->msg : channel_name, power, false);
 }
 
 void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, const char *power)

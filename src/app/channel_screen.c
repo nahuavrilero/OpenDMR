@@ -53,8 +53,9 @@
 #include "channel_screen.h"
 #include "tones.h"
 #include "menus.h"
-#include "quick_menu.h"
+#include "channel_actions.h"
 #include "channel_details.h"
+#include "channel_grid.h"
 #include "vfo_screen.h"
 #include "lockouts.h"
 #include "lock_screen.h"
@@ -286,7 +287,7 @@ static void compute_radio_channel(void)
         radio_ch.rx_freq = channel.tx_freq;
         radio_ch.tx_freq = channel.rx_freq;
         radio_ch.libre_dmr_flag1 |= FLAG1_FORCE_DMO;
-    } else if (quick_menu_talkaround()) {
+    } else if (channel_actions_talkaround()) {
         radio_ch.tx_freq = channel.rx_freq; // talkaround (quick menu): direct on the repeater's output
         radio_ch.libre_dmr_flag1 |= FLAG1_FORCE_DMO;
     }
@@ -550,19 +551,27 @@ static int position_of(int number)
     return -1;
 }
 
-bool channel_screen_select(int number)
+bool channel_screen_select(int number, int own_zone)
 {
     int at;
 
     if ((number < CODEPLUG_CHANNELS_MIN) || !codeplug_channel_in_use(number)) {
         return false;
     }
-    // In the zone shown (or the settings' one, the screen not shown yet), else in all channels. The last used channel
-    // of the zone is written by load(): the screen's enter, which may read the zone again, finds it there
-    at = position_of(number);
-    if ((at < 0) && (settings.current_zone >= 0)) {
-        select_zone(settings.current_zone);
+    // In its own zone (the dual watch path's: where it was picked, #457); without one in the zone shown (or the
+    // settings' one, the screen not shown yet); else in all channels. The last used channel of the zone is written by
+    // load(): the screen's enter, which may read the zone again, finds it there
+    if ((own_zone >= 0) && (own_zone < codeplug_zone_count())) {
+        if (own_zone != zone_number) {
+            select_zone(own_zone);
+        }
         at = position_of(number);
+    } else {
+        at = position_of(number);
+        if ((at < 0) && (settings.current_zone >= 0)) {
+            select_zone(settings.current_zone);
+            at = position_of(number);
+        }
     }
     if (at < 0) {
         select_zone(codeplug_zone_count() - 1);
@@ -755,6 +764,9 @@ static bool do_action(keymap_action_t action)
         case KEYMAP_LOCK:
             lock_screen_lock(true, lock_screen_is_ptt_locked());
             return true;
+        case KEYMAP_P25_HOLD:
+            (void)lockouts_hold_followed_group();
+            return true;
         case KEYMAP_MONITOR:
         case KEYMAP_MONITOR_HOLD: {
             bool on = (action == KEYMAP_MONITOR) ? !radio_monitoring() : keymap_held();
@@ -845,6 +857,7 @@ static bool handle_key(const ui_event_t *ev)
         case SCAN_KEY_AGAIN:
             (void)keymap_action(ev, KEYMAP_SCREEN_CHANNEL);
             scan_begin(scan.direction);
+            scan.move_now = true; // off the channel it stopped on: its call may still be on
             return true;
         default:
             break;
@@ -885,21 +898,21 @@ static bool handle_key(const ui_event_t *ev)
                 return true;
             }
             return false;
-        case UI_EVENT_KEY_LONG: // left key held: the main menu
+        case UI_EVENT_KEY_LONG: // left key held: the channel grid
             if ((ev->key == UI_KEY_GREEN) && green_down) {
                 green_down = false;
-                ui_push(&list_screen, (void *)&main_menu);
+                ui_push(&channel_grid_screen, NULL);
             } else if (ev->key == UI_KEY_RED) {
                 red_down = false;
             }
             return false;
-        case UI_EVENT_KEY_RELEASE: // left key: the menu of the channel (with SK2: its details), right key: the VFO
+        case UI_EVENT_KEY_RELEASE: // left key: the main menu (with SK2: the channel details), right key: the VFO
             if ((ev->key == UI_KEY_GREEN) && green_down) {
                 green_down = false;
                 if (ev->modifiers & UI_MODIFIER_SK2) {
                     ui_push(&channel_details_screen, NULL);
                 } else {
-                    quick_menu_open_channel();
+                    ui_push(&list_screen, (void *)&main_menu);
                 }
             } else if ((ev->key == UI_KEY_RED) && red_down) {
                 red_down = false;
@@ -942,6 +955,7 @@ static bool handle(const ui_event_t *ev)
                     return true;
                 case SCAN_KEY_AGAIN:
                     scan_begin(scan.direction);
+                    scan.move_now = true; // off the channel it stopped on: its call may still be on
                     return true;
                 default:
                     break;
@@ -1104,7 +1118,7 @@ static void draw(void)
     char freq[24];
     char tx_freq[24];
     char line[24];
-    char cc_text[16];
+    char cc_text[20];
     char detail[24];
     char squelch[24];
     analog_panel_text_t analog;
@@ -1215,8 +1229,9 @@ static void draw(void)
         char nac[12];
 
         codeplug_text_nac(codeplug_p25_nac(&channel), nac, sizeof(nac));
-        // "CC": trunk following, the control channel heard (p25_radio_control_heard())
-        snprintf(cc_text, sizeof(cc_text), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
+        // "CC": trunk following, the control channel heard (p25_radio_control_heard()); "HOLD": a talk group held
+        snprintf(cc_text, sizeof(cc_text), "%s%s",
+                 (p25_radio_held_group() != 0) ? "HOLD  " : (p25_radio_control_heard() ? "CC  " : ""), nac);
         panel.line_icon = ICONS_TALKGROUP;
         panel.line_right = cc_text;
         if (target.id != 0) {
@@ -1243,7 +1258,7 @@ static void draw(void)
             }
         }
         bottom.mode = "NXDN";
-        bottom.item2 = "6.25K";
+        bottom.item2 = codeplug_channel_nxdn96(&channel) ? "12.5K" : "6.25K"; // NXDN96, NXDN48
     } else if (channel.mode == CODEPLUG_MODE_M17) {
         // M17: to ALL (m17_radio.h), the CAN on its line
         snprintf(cc_text, sizeof(cc_text), "CAN %u", (unsigned)codeplug_m17_can(&channel));

@@ -50,10 +50,12 @@ static uint16_t start_id, start_if;
 static bool dmr = false;  // the DMR settings are in (the bandwidth)
 static trx_demod_t demod = TRX_DEMOD_FM;
 
+// Digital: DMR's, or 25 kHz's when wide (NXDN96 receive, radio_rx.c: its +-2400 Hz 4FSK through DMR's 12.5 kHz mode
+// came out with 4 % of the symbols wrong, through 25 kHz's none, 2026-12-10)
 static trx_bandwidth_t bandwidth(bool wide)
 {
     if (dmr) {
-        return TRX_BANDWIDTH_DMR;
+        return wide ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_DMR;
     }
     if (demod == TRX_DEMOD_SSB) {
         return TRX_BANDWIDTH_6_25;
@@ -274,6 +276,21 @@ void trx_tx_tail_end(void)
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide)
 {
     drv->tx_fsk(data, length, wide);
+}
+
+void trx_tx_baseband(bool on)
+{
+    drv->tx_baseband(on);
+}
+
+void trx_ssb_baseband(void)
+{
+    drv->ssb_baseband();
+}
+
+void trx_rf_gain(uint16_t gains)
+{
+    drv->rf_gain(gains);
 }
 
 /* Receive */

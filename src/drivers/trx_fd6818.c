@@ -110,6 +110,7 @@ static void fm_settings_write(void)
 static void dmr_settings_write(void)
 {
     FD68XX_WRITE_TABLE(dmr_settings);
+    fd68xx_afc_digital();
 }
 
 // The chip's own registers as the FM table has them, AM too (the radio's own firmware leaves them in AM;
@@ -229,6 +230,9 @@ trx_driver_t trx_fd6818 = {
     .tx_tail = fd68xx_tx_tail,
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
+    .tx_baseband = fd68xx_tx_baseband,
+    .ssb_baseband = fd68xx_ssb_baseband,
+    .rf_gain = fd68xx_rf_gain,
 
     .af_out = fd68xx_af_out,
     .read_signal = fd68xx_read_signal,
