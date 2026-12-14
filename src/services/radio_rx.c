@@ -58,6 +58,7 @@
 #include "aprs.h"
 #include "m17_radio.h"
 #include "ysf_radio.h"
+#include "hotspot.h"
 #include "dstar_radio.h"
 #include "dmr_soft.h"
 #include "ssb_radio.h"
@@ -463,7 +464,8 @@ void apply_channel(void)
 
 #define RETUNE_ONLY_MAX 5000 // 50 kHz (10 Hz units): farther, the whole set up (another band's LNA, calibration)
 
-// The same channel but its frequencies, a little apart (the satellites' Doppler correction, the VFO tuned)
+// The same channel but its frequencies, a little apart (the satellites' Doppler correction, the VFO tuned), and its
+// squelch level (squelch_check() reads it each time)
 static bool only_retuned(const codeplug_channel_t *next)
 {
     static codeplug_channel_t moved; // not on the radio task's stack
@@ -475,6 +477,7 @@ static bool only_retuned(const codeplug_channel_t *next)
     memcpy(&moved, &rs.channel, sizeof(moved));
     moved.rx_freq = next->rx_freq;
     moved.tx_freq = next->tx_freq;
+    moved.sql = next->sql;
     return memcmp(&moved, next, sizeof(moved)) == 0;
 }
 
@@ -513,20 +516,31 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
 
     eco_reset(); // the channel is set up receiving: the power saving starts over
 
-    // An analog channel only retuned: the receiver moved as it is, the squelch and the speaker left as they are (the
-    // whole set up below closed the squelch at each step: a gap and a click in a satellite's downlink every few
-    // seconds, #104)
+    bool fast = valid && rs.has_channel && (was_analog || rs.ssbs_running) && only_retuned(next);
+
+    // Only the squelch level changed (the satellite screen's knob, the quick keys): taken at the next reading, nothing
+    // set up again (that restarted the APRS receiver and its noise reduction, a noise loud for seconds: #394)
+    if (fast && (next->rx_freq == rs.channel.rx_freq) && (next->tx_freq == rs.channel.tx_freq) &&
+        (next->sql != rs.channel.sql)) {
+        rs.channel.sql = next->sql;
+        return;
+    }
     // USB / LSB through the CPU only retuned (the VFO's knob): its oscillator moved, the receiver going on
-    if (valid && rs.has_channel && rs.ssbs_running && only_retuned(next)) {
+    if (fast && rs.ssbs_running) {
         rs.channel.rx_freq = next->rx_freq;
         rs.channel.tx_freq = next->tx_freq;
+        rs.channel.sql = next->sql;
         lna(true, rs.channel.rx_freq);
         ssb_radio_retune(rs.channel.rx_freq);
         return;
     }
-    if (valid && rs.has_channel && was_analog && only_retuned(next)) {
+    // An analog channel only retuned: the receiver moved as it is, the squelch and the speaker left as they are (the
+    // whole set up below closed the squelch at each step: a gap and a click in a satellite's downlink every few
+    // seconds, #104)
+    if (fast && was_analog) {
         rs.channel.rx_freq = next->rx_freq;
         rs.channel.tx_freq = next->tx_freq;
+        rs.channel.sql = next->sql;
         lna(true, rs.channel.rx_freq);
         trx_tune(rs.channel.rx_freq);
         trx_am_gain_reset(); // AM: the gain from the top on the new frequency
@@ -539,6 +553,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     if (rs.p25_running) {
         p25_radio_stop();
         rs.p25_running = false;
+        rs.p25_follow_pending = false; // the stopped receiver's request: it would move the new channel
     }
     if (rs.nxdn_running) {
         nxdn_radio_stop();
@@ -654,7 +669,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         }
         // YSF: the same, C4FM as P25's (ysf_radio.c)
         if (rs.channel.mode == CODEPLUG_MODE_YSF) {
-            ysf_radio_start();
+            if (hotspot_active()) {
+                ysf_radio_hotspot_start();
+            } else {
+                ysf_radio_start();
+            }
             rs.ysf_running = true;
         }
         // D-STAR: the same, GMSK (dstar_radio.c)
