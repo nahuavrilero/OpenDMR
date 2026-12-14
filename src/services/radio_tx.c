@@ -492,7 +492,8 @@ static bool ysf_voice_available(void)
     return !hotspot_active();
 }
 
-static const tx_backend_t TX_YSF = {ysf_voice_available, tx_ysf_start, tx_ysf_stop, ysf_radio_transmitting, tx_digital_finished};
+static const tx_backend_t TX_YSF = {ysf_voice_available, tx_ysf_start, tx_ysf_stop, ysf_radio_transmitting,
+                                    tx_digital_finished};
 static const tx_backend_t TX_DSTAR = {always, tx_dstar_start, tx_dstar_stop, dstar_radio_transmitting,
                                       tx_digital_finished};
 // The APRS beacon: the FM carrier, the frame sent in it (radio_aprs.c: on the channel or its own frequency)

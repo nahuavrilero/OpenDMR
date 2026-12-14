@@ -180,8 +180,8 @@ static void draw(void)
                 draw_call(s.ysf_caller.source[0] ? s.ysf_caller.source : "YSF", tx);
                 if (s.ysf_caller.valid) {
                     snprintf(buffer, sizeof(buffer), "DG-ID %u", (unsigned)s.ysf_caller.dgid);
-                    (void)chip_draw_icon(WIDGET_SAFE, CALL_Y + CALL_H + CHIPS_GAP, ICONS_TALKGROUP,
-                                         buffer, &font_roboto17, (tx ? THEME_COLOUR_TX : THEME_COLOUR_RX), true);
+                    (void)chip_draw_icon(WIDGET_SAFE, CALL_Y + CALL_H + CHIPS_GAP, ICONS_TALKGROUP, buffer,
+                                         &font_roboto17, (tx ? THEME_COLOUR_TX : THEME_COLOUR_RX), true);
                 }
                 break;
             }

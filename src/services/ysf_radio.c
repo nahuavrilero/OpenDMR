@@ -931,26 +931,26 @@ static void hotspot_dibit(void *ctx, int dibit)
     }
 
     switch (ysf_rx_dibit(&rx, (uint8_t)dibit)) {
-    case YSF_RX_FRAME: {
-        bool ended = rx.fich_ok && rx.fich.fi == YSF_FI_TC;
-        if (rx.fich_ok && !ended) {
-            ysf_caller_t info;
-            ysf_radio_hotspot_caller(false, &info);
-            ysf_caller_update(&info, &rx.fich, rx.dch_ok[0] ? rx.dch[0] : NULL);
-            hotspot_publish_caller(false, &info);
-        } else if (ended) {
-            hotspot_publish_caller(false, &(ysf_caller_t){0});
+        case YSF_RX_FRAME: {
+            bool ended = rx.fich_ok && rx.fich.fi == YSF_FI_TC;
+            if (rx.fich_ok && !ended) {
+                ysf_caller_t info;
+                ysf_radio_hotspot_caller(false, &info);
+                ysf_caller_update(&info, &rx.fich, rx.dch_ok[0] ? rx.dch[0] : NULL);
+                hotspot_publish_caller(false, &info);
+            } else if (ended) {
+                hotspot_publish_caller(false, &(ysf_caller_t){0});
+            }
+            hotspot_ysf_rx(rx.dib, ended);
+            last_frame = xTaskGetTickCount();
+            hotspot_rx_active = !ended;
+            break;
         }
-        hotspot_ysf_rx(rx.dib, ended);
-        last_frame = xTaskGetTickCount();
-        hotspot_rx_active = !ended;
-        break;
-    }
-    case YSF_RX_LOST:
-        hotspot_rx_end();
-        break;
-    default:
-        break;
+        case YSF_RX_LOST:
+            hotspot_rx_end();
+            break;
+        default:
+            break;
     }
 }
 

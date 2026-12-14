@@ -1293,8 +1293,9 @@ static void uiHotspotUpdateScreen(uint8_t rxCommandState)
     } else if (hotspotCwKeying) {
         status.show = HOTSPOT_SHOW_CW;
     } else if (ysf_enabled) {
-        status.show = ysf_radio_hotspot_sending() ? HOTSPOT_SHOW_TX :
-                      ((rxCommandState == HOTSPOT_RX_START) ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
+        status.show = ysf_radio_hotspot_sending()
+                          ? HOTSPOT_SHOW_TX
+                          : ((rxCommandState == HOTSPOT_RX_START) ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
     } else if (tx_on) {
         status.show = HOTSPOT_SHOW_TX;
         status.source = trxDMRID;
@@ -1329,8 +1330,8 @@ static void hostConnected(void)
 
 bool hotspot_ysf_tx_allowed(void)
 {
-    return running && ysf_enabled && frequency_set && !stop_asked &&
-           (hotspotModemState == STATE_YSF) && (radio_tx_check() == RADIO_TX_OK);
+    return running && ysf_enabled && frequency_set && !stop_asked && (hotspotModemState == STATE_YSF) &&
+           (radio_tx_check() == RADIO_TX_OK);
 }
 
 static void getStatus(void)
@@ -1368,7 +1369,7 @@ static void getStatus(void)
     buf[9] = ysf_enabled && frequency_set ? ysf_radio_hotspot_space() : 0;
     buf[10] = 0;                                        // No P25 space
     buf[11] = 0;                                        // no NXDN space
-    buf[12] = ysf_enabled ? 0 : 1;                       // virtual space for POCSAG
+    buf[12] = ysf_enabled ? 0 : 1;                      // virtual space for POCSAG
 
     if (!hotspotMmdvmHostIsConnected) {
         hotspotState = HOTSPOT_STATE_INITIALISE;
@@ -1392,8 +1393,8 @@ static uint8_t setConfig(const uint8_t *data, uint8_t length)
     }
     if (use_ysf) {
         // The DM-32 can run either DMR or YSF on its single simplex modem.
-        if ((settings.hotspot_type != HOTSPOT_TYPE_MMDVM) || (data[1] & 0x3B) ||
-            !(data[0] & 0x80) || ((mode != STATE_IDLE) && (mode != STATE_YSF))) {
+        if ((settings.hotspot_type != HOTSPOT_TYPE_MMDVM) || (data[1] & 0x3B) || !(data[0] & 0x80) ||
+            ((mode != STATE_IDLE) && (mode != STATE_YSF))) {
             return 4;
         }
     } else if (mode != STATE_IDLE && mode != STATE_DMR && mode != STATE_CWID && mode != STATE_POCSAG) {
@@ -2528,8 +2529,8 @@ static void hotspot_task(void *arg)
                 const bool receiving = ysf_last_rx && (systime_get_ms() - ysf_last_rx < 350u);
                 const uint8_t command = receiving ? HOTSPOT_RX_START : HOTSPOT_RX_IDLE;
                 const bool transmitting = ysf_radio_hotspot_sending();
-                const hotspot_show_t show = transmitting ? HOTSPOT_SHOW_TX :
-                                            (receiving ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
+                const hotspot_show_t show =
+                    transmitting ? HOTSPOT_SHOW_TX : (receiving ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
                 ysf_caller_t info = {0};
                 if (transmitting || receiving) {
                     ysf_radio_hotspot_caller(transmitting, &info);
