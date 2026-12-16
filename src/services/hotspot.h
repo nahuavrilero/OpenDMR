@@ -34,12 +34,13 @@
 
 #include "ysf_core.h"
 
-// The DMR hotspot (hotspot.c, from the main firmware's functions/hotspot.c, OpenGD77 VK3KYY / F1RMB): the radio as
-// the MMDVM modem of MMDVMHost (Pi-Star) or BlueDV, on the programming cable (115200 8N1). With the hotspot type of
-// the general options set, an MMDVM frame on the cable starts it: the UI shows the hotspot screen (hotspot_screen.c),
-// which starts and ends it; the radio transmits what the network sends and sends the network what it receives, DMR
-// simplex (DMO) on the frequencies, colour code and power MMDVMHost sets. MMDVMHost silent for 20 s ends it; BlueDV:
-// the right key. The CW ID of MMDVMHost is sent in FM.
+// The DMR and YSF hotspot (hotspot.c, from the main firmware's functions/hotspot.c, OpenGD77 VK3KYY / F1RMB): the
+// radio as the MMDVM modem of MMDVMHost (Pi-Star) or BlueDV, on the programming cable (115200 8N1). With the hotspot
+// type of the general options set, an MMDVM frame on the cable starts it: the UI shows the hotspot screen
+// (hotspot_screen.c), which starts and ends it; the radio transmits what the network sends and sends the network what
+// it receives, simplex on the frequencies and power MMDVMHost sets: DMR (DMO, its colour code) or YSF (ysf_radio.c),
+// as MMDVMHost enables them. MMDVMHost silent for 20 s ends it; BlueDV: the right key. The CW ID of MMDVMHost is sent
+// in FM.
 
 void hotspot_init(void); // its task
 
